@@ -14926,7 +14926,15 @@ body.oko-mobile .oko-welcome-choice { flex: 1 1 100%; justify-content: flex-star
   color: var(--text-secondary); border: 1px solid var(--glass-border-hover); border-radius: var(--radius-pill);
 }
 .oko-now-chip.is-stale,
-.oko-now-item[data-now-kind="ukraine"] .oko-now-chip { color: var(--color-warn); border-color: rgba(var(--color-warn-rgb), 0.5); }
+.oko-now-item[data-now-kind="ukraine"] .oko-now-chip,
+.oko-now-item[data-now-kind="ukmto"] .oko-now-chip,
+.oko-now-item[data-now-kind="quake-sk"] .oko-now-chip { color: var(--color-warn); border-color: rgba(var(--color-warn-rgb), 0.5); }
+/* NOVÉ (verzia 2, 2026-11-27): položka, ktorú návštevník minule nevidel — značková farba, nie výstražná
+   (za pravidlami druhov vyššie, aby v ich riadkoch nezoranžovela). Pilulka ukáže počet nových. */
+.oko-now-item .oko-now-chip.is-new { color: var(--accent); border-color: rgba(var(--accent-rgb), 0.6); background: rgba(var(--accent-rgb), 0.14); }
+.oko-now-pill.has-new { border-color: rgba(var(--accent-rgb), 0.7); }
+.oko-now-pill.has-new .oko-now-dot { background: var(--accent); box-shadow: 0 0 8px rgba(var(--accent-rgb), 0.8); }
+.oko-now-pill.has-new .oko-now-count { color: var(--text-primary); background: rgba(var(--accent-rgb), 0.34); font-family: var(--font-sans); }
 .oko-now-src { align-self: flex-start; margin: 0 var(--sp-3) var(--sp-1); font: 400 var(--fs-xs)/1.3 var(--font-sans); color: var(--accent); }
 /* Ustupuje riadku načítavania (ten istý slot; len zbalená pilulka — otvorený zoznam pod prstom nezmizne),
    uvítaniu, ponuke účtu a na telefóne čipu úžiny; v režimoch bez rozhrania sa neukazuje. */

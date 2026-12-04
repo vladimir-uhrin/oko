@@ -227,11 +227,13 @@ export function createThemeMode({
   /**
    * Vstúpi do témy. Vracia true, keď režim vznikol (čip je vidno).
    * @param {string} id
-   * @param {{keyboard?: boolean}} [o] vstup z klávesnice presunie fokus na Späť
+   * @param {{keyboard?: boolean, run?: Function}} [o] vstup z klávesnice presunie fokus na Späť; `run` nahradí
+   *   akciu témy pre tento vstup (tá istá téma, iný cieľ — napr. dejisko, v ktorom leží incident z pásu).
+   *   Keď téma už beží, vstup nič nespúšťa (ani `run`) — volajúci si cieľ zmení sám.
    */
-  const enter = async (id, { keyboard = false } = {}) => {
+  const enter = async (id, { keyboard = false, run: runOverride = null } = {}) => {
     const theme = THEMES.find((entry) => entry.id === id);
-    const run = runs[id];
+    const run = typeof runOverride === 'function' ? runOverride : runs[id];
     if (!theme || typeof run !== 'function' || busy) return false;
     if (active === theme) { announce(translate('theme.entered', { name: themeName(theme) })); return true; } // tá istá téma: nič neskladať a nestavať znova
     // Kokpit, voľby… alebo scéna, ktorú téma nespustila: akcia beží ako doteraz, bez snímky a čipu.

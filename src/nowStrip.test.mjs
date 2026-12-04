@@ -278,3 +278,247 @@ test('archív médií neodpovedal alebo nemá príspevok štábu: ostáva mapka 
   assert.equal(calls.length, 2, 'po zlyhaní sa skúsi znova pri ďalšom rozbalení');
   assert.equal(thumbOf().className, 'oko-now-media is-map', 'cudzí záber sa nepriradí');
 });
+
+// ── Verzia 2 (2026-11-27): otras citeľný na Slovensku, incident UKMTO, NOVÉ, otvorenie z palety ──
+const { NOW_SEEN_STORAGE_KEY } = await import('./nowStrip.js');
+const { parseSeen, serializeSeen, nextSeen } = await import('./data/nowStrip.js');
+const SK_URL = '/assets/obce-geo-test.json';
+const SK_JSON = { rows: [[1, 48.1486, 17.1077, 1], [2, 47.7626, 18.1294, 1], [3, 48.7164, 21.2611, 1], [4, 49.2231, 18.7394, 1]] };
+const EMSC_NEAR = { fetchedAt: NOW, records: [{ id: 'EMSC:20261111_0000111', source: 'EMSC', sourceId: '20261111_0000111', mag: 3.4, time: NOW - 2 * H, lat: 47.75, lon: 18.1, depth: 10, place: 'HUNGARY', status: null }] };
+const UKMTO_FEED = { fetchedAt: NOW - 60_000, incidents: [{ id: 'abc', ref: '223-26', t: NOW - 20 * H, createdAt: NOW - 19 * H, type: 'attack', typeName: 'Attack', lat: 26.1, lon: 56.55, place: 'Strait of Hormuz' }] };
+const fakeStorage = (initial = {}) => {
+  const m = new Map(Object.entries(initial));
+  return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, dump: () => Object.fromEntries(m) };
+};
+const kinds = (list) => list.children.filter((li) => li.className.includes('oko-now-item')).map((li) => li.dataset.nowKind);
+
+test('verzia 2: päť koncových bodov; body obcí SR sa sťahujú len keď je kandidát, a len raz', async () => {
+  assert.deepEqual(Object.keys(NOW_ENDPOINTS), ['quakes', 'emsc', 'warnings', 'ukraine', 'ukmto']);
+  assert.equal(NOW_ENDPOINTS.emsc, '/api/earthquakes/emsc');
+  assert.match(NOW_ENDPOINTS.ukmto, /^\/api\/mideast\/events\/ukmto\?days=7$/);
+  // bežný deň: žiadny otras v dosahu Slovenska → súbor obcí sa nevyžiada
+  const calm = [];
+  const a = strip({ skPointsUrl: SK_URL, storage: null, fetchJson: async (url) => { calm.push(url); return FEEDS[url]; } });
+  await a.s.load();
+  assert.equal(calm.includes(SK_URL), false);
+  assert.equal(calm.filter((u) => Object.values(NOW_ENDPOINTS).includes(u)).length, 5);
+  // otras M3,4 pri Komárne: súbor sa stiahne a položka je prvá
+  const calls = [];
+  const b = strip({ skPointsUrl: SK_URL, storage: null, fetchJson: async (url) => { calls.push(url); return url === SK_URL ? SK_JSON : url === NOW_ENDPOINTS.emsc ? EMSC_NEAR : FEEDS[url]; } });
+  await b.s.load();
+  assert.equal(calls.filter((u) => u === SK_URL).length, 1);
+  assert.deepEqual(kinds(b.list), ['quake-sk', 'quake', 'ukraine']);
+  const row = b.list.children[0];
+  assert.match(find(row, (n) => n.className === 'oko-now-row-title')[0].textContent, /^Zemetrasenie M3,4 · \d+ km od /);
+  assert.equal(find(row, (n) => n.className === 'oko-now-src')[0].href, 'https://www.seismicportal.eu/eventdetails.html?unid=20261111_0000111');
+  await b.s.load();
+  assert.equal(calls.filter((u) => u === SK_URL).length, 1, 'druhá obnova body znova nesťahuje');
+  // ťuknutie letí tou istou akciou ako svetový otras, len z nižšej výšky
+  row.children[0].listeners.click();
+  assert.deepEqual(b.ran, [['quake', 'EMSC:20261111_0000111']]);
+  assert.equal(b.s.items()[0].focus.heightKm, 650);
+});
+
+test('verzia 2: súbor obcí zlyhal → otras pri Slovensku sa netvrdí, zvyšok pásu funguje a skúsi sa znova', async () => {
+  let fail = true;
+  const calls = [];
+  const { s, list } = strip({ skPointsUrl: SK_URL, storage: null, fetchJson: async (url) => { if (url === SK_URL) { calls.push(url); if (fail) throw new Error('503'); return SK_JSON; } return url === NOW_ENDPOINTS.emsc ? EMSC_NEAR : FEEDS[url]; } });
+  await s.load();
+  assert.deepEqual(kinds(list), ['quake', 'ukraine']);
+  fail = false;
+  await s.load();
+  assert.equal(calls.length, 2);
+  assert.deepEqual(kinds(list), ['quake-sk', 'quake', 'ukraine']);
+  // bez adresy súboru (starší zapájač) sa otras pri Slovensku nehľadá vôbec
+  const plain = strip({ storage: null, fetchJson: async (url) => (url === NOW_ENDPOINTS.emsc ? EMSC_NEAR : FEEDS[url]) });
+  await plain.s.load();
+  assert.deepEqual(kinds(plain.list), ['quake', 'ukraine']);
+});
+
+test('verzia 2: incident UKMTO má čip „hlásená udalosť", licenciu v pätičke a vlastnú akciu', async () => {
+  const ran = [];
+  const { s, list, pill } = strip({ storage: null, fetchJson: async (url) => (url === NOW_ENDPOINTS.ukmto ? UKMTO_FEED : FEEDS[url]), actions: { ukmto: (focus) => ran.push(focus) } });
+  await s.load();
+  assert.deepEqual(kinds(list), ['quake', 'ukmto', 'ukraine'], 'útok na loď (72) nad hlásením GŠ (60)');
+  const row = list.children.find((li) => li.dataset.nowKind === 'ukmto');
+  assert.equal(row.dataset.nowState, 'reported');
+  assert.equal(find(row, (n) => n.className === 'oko-now-row-title')[0].textContent, 'Námorný incident: útok · Hormuzský prieliv');
+  assert.deepEqual(find(row, (n) => n.className === 'oko-now-chip').map((n) => n.textContent), ['hlásená udalosť']);
+  assert.equal(find(row, (n) => n.className === 'oko-now-src')[0].href, 'https://www.ukmto.org/recent-incidents');
+  assert.equal(list.children.at(-1).className, 'oko-now-credit');
+  assert.match(list.children.at(-1).textContent, /OpenStreetMap.* · .*UKMTO, Open Government Licence v3\.0/);
+  pill.listeners.click();
+  row.children[0].listeners.click();
+  assert.deepEqual(ran, [{ type: 'ukmto', lat: 26.1, lon: 56.55 }]);
+  assert.equal(s.items().find((i) => i.kind === 'ukmto').ref, '223-26', 'akcia dostane aj položku (číslo varovania do popisu pinu)');
+});
+
+test('NOVÉ: prvá návšteva nemá nové nič; rozbalenie zapíše videné; pri ďalšej návšteve je nové len to, čo pribudlo', async () => {
+  const storage = fakeStorage();
+  const first = strip({ storage });
+  await first.s.load();
+  assert.equal(find(first.list, (n) => String(n.className).includes('is-new')).length, 0);
+  assert.equal(first.pill.className, 'oko-now-pill');
+  assert.equal(first.pill.children[2].textContent, '2', 'odznak = počet položiek');
+  assert.equal(storage.getItem(NOW_SEEN_STORAGE_KEY), null, 'bez rozbalenia sa nič nezapíše');
+  first.pill.listeners.click();
+  const seen = parseSeen(storage.getItem(NOW_SEEN_STORAGE_KEY));
+  assert.deepEqual([...seen.keys()].sort(), first.s.items().map((i) => i.id).sort());
+  assert.equal(find(first.list, (n) => String(n.className).includes('is-new')).length, 0, 'rozbalenie nič neoznačí spätne');
+
+  // ďalšia návšteva: hlásenie GŠ je to isté, otras pribudol
+  const second = strip({ storage: fakeStorage({ [NOW_SEEN_STORAGE_KEY]: serializeSeen(nextSeen(null, [first.s.items().find((i) => i.kind === 'ukraine')], NOW - 5 * H)) }) });
+  await second.s.load();
+  const fresh = second.list.children.filter((li) => find(li, (n) => n.className === 'oko-now-chip is-new').length);
+  assert.deepEqual(fresh.map((li) => li.dataset.nowKind), ['quake']);
+  assert.equal(find(fresh[0], (n) => n.className === 'oko-now-chip is-new')[0].textContent, 'NOVÉ');
+  assert.equal(second.pill.className, 'oko-now-pill has-new');
+  assert.equal(second.pill.children[2].textContent, '1 nová');
+  // rozbalenie: odznak na pilulke zmizne (videl ich), čip NOVÉ v riadku v tejto návšteve ostáva
+  second.pill.listeners.click();
+  assert.equal(second.pill.className, 'oko-now-pill');
+  assert.equal(second.pill.children[2].textContent, '2', 'späť celkový počet');
+  await second.s.load();
+  assert.equal(find(second.list, (n) => n.className === 'oko-now-chip is-new').length, 1);
+  assert.equal(second.pill.children[2].textContent, '2');
+});
+
+test('NOVÉ: tvary počtu (1 nová, 2 nové, 5 nových); pokazené úložisko pás nezhodí', async () => {
+  for (const [n, text] of [[1, '1 nová'], [2, '2 nové'], [5, '5 nových']]) {
+    const key = n === 1 ? 'now.badge.new.one' : n <= 4 ? 'now.badge.new.few' : 'now.badge.new.many';
+    assert.equal(tr(SK_STRINGS)(key, { n }), text);
+    assert.equal(tr(EN_STRINGS)(key, { n }), `${n} new`);
+  }
+  const broken = { getItem: () => { throw new Error('SecurityError'); }, setItem: () => { throw new Error('QuotaExceeded'); } };
+  const { s, list, pill } = strip({ storage: broken });
+  await s.load();
+  pill.listeners.click();
+  assert.equal(s.isOpen(), true);
+  assert.equal(find(list, (n) => String(n.className).includes('is-new')).length, 0);
+});
+
+test('otvorenie z palety: expand({ focus }) dá fokus na prvý riadok; bez položiek nič neotvorí', async () => {
+  const { s, list, doc } = strip({ storage: null });
+  s.expand({ focus: true });
+  assert.equal(s.isOpen(), false, 'pred načítaním nie je čo otvoriť');
+  await s.load();
+  s.expand({ focus: true });
+  assert.equal(s.isOpen(), true);
+  assert.equal(doc.activeElement, list.children[0].children[0]);
+  s.collapse();
+  s.expand();
+  assert.equal(s.isOpen(), true);
+});
+
+test('zapojenie verzie 2 v main.js: adresa bodov obcí, akcia UKMTO cez tému, výška otrasu, príkaz palety', () => {
+  const main = fs.readFileSync(new URL('./main.js', import.meta.url), 'utf8');
+  assert.match(main, /import skPlacesUrl from '\.\/data\/local_data\/volby\/obce-geo\.json\?url';/);
+  assert.match(main, /skPointsUrl: skPlacesUrl,/);
+  assert.match(main, /const heightM = \(Number\.isFinite\(focus\.heightKm\) \? focus\.heightKm : 1400\) \* 1000;/);
+  // Incident otvorí tému s dejiskom, v ktorom leží, a scéna dostane aj samotný bod (brána, pin, kamera).
+  assert.match(main, /ukmto: \(focus, item\) => \{/);
+  assert.match(main, /if \(themeMode\.busy\) return;\n\s+const theatreId = theatreForPoint\(focus\?\.lat, focus\?\.lon\) \|\| 'overview';/, 'počas vstupu či návratu témy sa nič nespúšťa; mimo dejísk prehľad regiónu');
+  assert.match(main, /return Promise\.resolve\(conflictScenes\.run\('mideast', theatreId\)\)\.then\(\(\) => \{\n\s+if \(!current\(\)\) return;/, 'po Späť sa bod už nenastavuje');
+  assert.match(main, /window\.__godsEyeView\.ukmtoIncidents\?\.setEnabled\?\.\(true\);/, 'vypnutý čip incidentov sa pre incident z pásu zapne');
+  assert.match(main, /scenes\.focusScenePoint\?\.\(\{ lat: focus\.lat, lon: focus\.lon, label \}\);/);
+  assert.match(main, /if \(themeMode\.active === 'mideast'\) \{ void openTheatre\(\)\.catch\(\(\) => \{\}\); return; \}/, 'bežiaca téma si drží snímku, mení sa len dejisko');
+  assert.match(main, /void themeMode\.enter\('mideast', \{ run: openTheatre \}\);/);
+  assert.match(main, /\.then\(\(\{ createNowStrip, quakeFilterRelax, ukmtoTypeKey \}\) => \{/);
+  const action = main.slice(main.indexOf('ukmto: (focus, item) => {'), main.indexOf('window.__godsEyeView.nowStrip = nowStrip;'));
+  assert.doesNotMatch(action, /camera\.flyTo/, 'kameru vedie scéna (focusScenePoint), nie akcia — vlastný prelet skryl body za bránou priblíženia');
+  const scenes = fs.readFileSync(new URL('./conflictScenes.js', import.meta.url), 'utf8');
+  const focusFn = scenes.slice(scenes.indexOf('const focusScenePoint = '), scenes.indexOf('window.__godsEyeView.focusScenePoint = focusScenePoint;'));
+  assert.ok(focusFn.length > 200);
+  assert.match(focusFn, /!\(activeTheatre \|\| activeChokepoint \|\| activeFrontScene\)\) return false;/, 'bez aktívnej scény nič');
+  assert.ok(focusFn.indexOf('revealGate.activate({ lat, lon });') > 0 && focusFn.indexOf('revealGate.activate({ lat, lon });') < focusFn.indexOf('viewer.camera.flyTo('), 'brána sa prestaví na bod skôr, než kamera letí');
+  assert.match(focusFn, /setScenePin\(\{ center: \{ lat, lon \} \}, String\(label \|\| ''\)\);/);
+  assert.match(scenes, /exitUkraine, leaveScene, focusScenePoint,/);
+  assert.match(main, /if \(count && nowStrip\.canShow\(\)\) cmds\.push\(\{ id: 'view:now',/, 'paleta príkaz neponúka, keď pás nevidno');
+  assert.match(main, /id: 'view:now', label: t\('now\.title'\), hint: t\('cmd\.now\.hint', \{ n: count \}\)/);
+  assert.match(main, /run: \(\) => \{ nowStrip\.expand\(\{ focus: true \}\); \}/);
+  const css = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(css, /\.oko-now-item \.oko-now-chip\.is-new \{[^}]*color: var\(--accent\);/, 'NOVÉ má značkovú farbu aj v riadkoch s výstražnými čipmi');
+  assert.match(css, /\.oko-now-pill\.has-new \.oko-now-count \{/);
+  for (const kind of ['ukmto', 'quake-sk']) assert.ok(css.includes(`.oko-now-item[data-now-kind="${kind}"] .oko-now-chip`), kind);
+});
+
+// ── Nálezy nezávislej kontroly 2026-11-27 ──
+test('Escape pri pevne umiestnenom páse: offsetParent je v Chrome a Safari null, a pás je predsa vykreslený', async () => {
+  const { s, doc, pill, list, root } = strip({ storage: null });
+  await s.load();
+  root.offsetParent = null; // tak to hlási Chromium a WebKit pre position: fixed
+  root.getClientRects = () => [{}]; // vykreslený prvok má aspoň jeden obdĺžnik
+  pill.listeners.click();
+  let stopped = 0; let prevented = 0;
+  const esc = () => ({ key: 'Escape', stopImmediatePropagation: () => { stopped += 1; }, preventDefault: () => { prevented += 1; } });
+  doc.fire('keydown', esc());
+  assert.equal(list.hidden, true);
+  assert.deepEqual([stopped, prevented], [1, 1], 'Escape patrí pásu — nezruší sledovanie letu za ním');
+  assert.equal(doc.activeElement, pill, 'fokus sa vráti na pilulku');
+  // režim, ktorý pás skryl pri otvorenom zozname (kokpit, čistý pohľad…): Escape sa len potichu zbalí a ide ďalej
+  pill.listeners.click();
+  root.getClientRects = () => [];
+  doc.fire('keydown', esc());
+  assert.equal(list.hidden, true);
+  assert.deepEqual([stopped, prevented], [1, 1], 'skrytý pás Escape neberie');
+});
+
+test('skrytý pás sa neotvorí: žiadny neviditeľný zoznam, žiadny zápis videných; riadok načítavania otvoreniu nebráni', async () => {
+  const storage = fakeStorage();
+  const { s, list, pill, root } = strip({ storage });
+  await s.load();
+  root.getClientRects = () => []; // téma na telefóne, uvítanie, výsuv, rám KARTA…
+  assert.equal(s.canShow(), false);
+  assert.equal(s.expand({ focus: true }), false);
+  assert.equal(list.hidden, true, 'zoznam ostal skrytý (jeho :has pravidlo by inak skrylo čip témy)');
+  assert.equal(pill.attrs['aria-expanded'], 'false');
+  assert.equal(storage.getItem(NOW_SEEN_STORAGE_KEY), null, 'položky sa nezapísali ako videné');
+  // zbalenú pilulku skrýva aj riadok načítavania — otvorený zoznam nie, preto sa otvoriť dá
+  root.getClientRects = () => (list.hidden ? [] : [{}]);
+  assert.equal(s.canShow(), true);
+  assert.equal(list.hidden, true, 'skúška nič nenechala otvorené');
+  assert.equal(s.expand(), true);
+  assert.equal(s.isOpen(), true);
+  assert.ok(storage.getItem(NOW_SEEN_STORAGE_KEY));
+  // bez položiek sa neotvára nič
+  const empty = strip({ storage: null, fetchJson: async () => null });
+  await empty.s.load();
+  assert.equal(empty.s.canShow(), false);
+  assert.equal(empty.s.expand(), false);
+});
+
+test('odznak nových: otras ostáva potvrdený aj po zmene id; položka, ktorá pribudne pri otvorenom zozname, je hneď videná', async () => {
+  // minulá návšteva videla hlásenie GŠ aj svetový otras
+  const first = strip({ storage: null });
+  await first.s.load();
+  const storage = fakeStorage({ [NOW_SEEN_STORAGE_KEY]: serializeSeen(nextSeen(null, first.s.items(), NOW - 5 * H)) });
+  let stage = 'emsc';
+  const usgsNear = { id: 'USGS:us7000near', source: 'USGS', sourceId: 'us7000near', mag: 3.5, time: NOW - 2 * H + 3000, lat: 47.76, lon: 18.12, depth: 8, place: '5 km S of Komárno, Slovakia', status: 'reviewed', url: 'https://earthquake.usgs.gov/earthquakes/eventpage/us7000near' };
+  const { s, list, pill } = strip({ storage, skPointsUrl: SK_URL, fetchJson: async (url) => {
+    if (url === SK_URL) return SK_JSON;
+    if (url === NOW_ENDPOINTS.emsc) return EMSC_NEAR;
+    if (url === NOW_ENDPOINTS.quakes && stage !== 'emsc') return { ...FEEDS[url], records: [...FEEDS[url].records, usgsNear] };
+    if (url === NOW_ENDPOINTS.ukmto && stage === 'ukmto') return UKMTO_FEED;
+    return FEEDS[url];
+  } });
+  await s.load();
+  assert.equal(s.items()[0].id, 'quake-sk:EMSC:20261111_0000111');
+  assert.equal(pill.children[2].textContent, '1 nová');
+  pill.listeners.click(); // videl
+  assert.equal(pill.className, 'oko-now-pill');
+  pill.listeners.click(); // zbalil
+  // o pár minút pribudne riešenie USGS — id položky sa zmení, ale je to ten istý otras
+  stage = 'usgs';
+  await s.load();
+  assert.equal(s.items()[0].id, 'quake-sk:USGS:us7000near');
+  assert.equal(pill.className, 'oko-now-pill', 'odznak sa nevrátil');
+  assert.equal(pill.children[2].textContent, String(s.items().length));
+  // zoznam je otvorený a obnova prinesie incident UKMTO: pilulka nehlási „1 nová" nad zoznamom, v ktorom ho vidno
+  pill.listeners.click();
+  stage = 'ukmto';
+  await s.load();
+  assert.ok(kinds(list).includes('ukmto'));
+  assert.equal(pill.className, 'oko-now-pill');
+  assert.ok(parseSeen(storage.getItem(NOW_SEEN_STORAGE_KEY)).has('ukmto:abc'), 'a je zapísaný ako videný');
+  assert.equal(find(list, (n) => n.className === 'oko-now-chip is-new').length >= 1, true, 'čip NOVÉ v riadku ostáva');
+});

@@ -1,7 +1,8 @@
 // src/nowStrip.js — pás „Čo sa deje teraz": pilulka hore v strede, po ťuknutí zoznam udalostí (2026-11-11).
 //
-// Výber a texty sú v src/data/nowStrip.js (čisté). Tu je len DOM, načítanie troch koncových bodov, ktoré
-// server už cachuje, a obnova raz za 10 minút, kým je karta prehliadača viditeľná. Žiadny nový serverový kód.
+// Výber a texty sú v src/data/nowStrip.js (čisté). Tu je len DOM, načítanie koncových bodov, ktoré server
+// už cachuje (od verzie 2 päť: otrasy USGS a EMSC, výstrahy, hlásenie GŠ, incidenty UKMTO), a obnova raz za
+// 10 minút, kým je karta prehliadača viditeľná. Žiadny nový serverový kód.
 //
 // Správanie (návrh a dve nezávislé kontroly 2026-11-11):
 //   • pilulka sa ukáže, len keď je čo ukázať — prázdny alebo zlyhaný prvý stav nenechá na mape prázdnu škatuľku;
@@ -14,18 +15,33 @@
 //   • texty zo zdrojov idú cez textContent; fokus sa po zbalení vracia na pilulku;
 //   • skrývanie v režimoch (kokpit, čistý pohľad, nahrávanie…) robí style.css, nie časovač;
 //   • každý riadok má vpravo náhľad (2026-11-12): mapku miesta, pri rannom hlásení obrázok, ktorý k nemu
-//     zverejnil Generálny štáb — ten sa dotiahne až pri prvom rozbalení zoznamu (archív médií je veľký).
+//     zverejnil Generálny štáb — ten sa dotiahne až pri prvom rozbalení zoznamu (archív médií je veľký);
+//   • verzia 2 (2026-11-27): body obcí SR pre otras citeľný na Slovensku sa sťahujú len vtedy, keď je v dosahu
+//     kandidát (bežný deň vôbec); položky, ktoré návštevník pri minulej návšteve nevidel, majú čip NOVÉ
+//     a pilulka ich počet — pamäť videných sa zapíše pri rozbalení zoznamu (localStorage, len v prehliadači).
 
-import { buildNowItems, nowItemText, nowItemMap, mapThumbTiles, pickReportMedia, reportMediaDay, NOW_TILE_URL } from './data/nowStrip.js';
+import {
+  buildNowItems, nowItemText, nowItemMap, mapThumbTiles, pickReportMedia, reportMediaDay, NOW_TILE_URL,
+  needsSkPoints, isNewItem, nextSeen, nowSeenKeys, parseSeen, serializeSeen,
+} from './data/nowStrip.js';
+// Akcia incidentu v main.js potrebuje ten istý kľúč druhu ako riadok pásu (modul sa načítava lenivo, preto odtiaľto).
+export { ukmtoTypeKey } from './data/nowStrip.js';
+import { slovakiaPointsFromObce } from './data/quakeAlert.js';
 
 export const NOW_REFRESH_MS = 10 * 60_000;
 /** Strop na jedno načítanie vrátane čítania tela — zaseknutá požiadavka by inak držala všetky ďalšie obnovy. */
 export const NOW_FETCH_TIMEOUT_MS = 15_000;
 export const NOW_ENDPOINTS = Object.freeze({
   quakes: '/api/earthquakes/usgs',
+  // EMSC pokrýva Európu od malých magnitúd — bez neho by otras pri Slovensku často chýbal (USGS ich nevedie).
+  emsc: '/api/earthquakes/emsc',
   warnings: '/api/weather-warnings',
   ukraine: '/api/ukraine/report',
+  // 7 dní: incident sa môže zverejniť aj dni po udalosti (okno v páse je 48 h od zverejnenia).
+  ukmto: '/api/mideast/events/ukmto?days=7',
 });
+/** Pamäť videných položiek (len v prehliadači návštevníka; nič sa neposiela na server). */
+export const NOW_SEEN_STORAGE_KEY = 'oko:now-seen:v1';
 /** Archív médií frontu (len deň hlásenia) a proxy náhľadov — tie isté, čo používa časová os UKRAJINY. */
 export const NOW_MEDIA_ENDPOINT = '/api/ukraine/events';
 export const NOW_IMG_PROXY = '/api/img';
@@ -55,7 +71,9 @@ export function quakeFilterRelax(current, mag) {
  *   doc?: Document, win?: Window, translate: (key: string, vars?: object) => string, lang?: () => string,
  *   fetchJson?: (url: string) => Promise<object|null>, now?: () => number,
  *   actions: Record<string, (focus: object, item: object) => void>,
- * }} deps `actions` má kľúče podľa `item.focus.type` (quake, warnings, ukraine).
+ *   skPointsUrl?: string|null, storage?: Storage|null,
+ * }} deps `actions` má kľúče podľa `item.focus.type` (quake, warnings, ukraine, ukmto); `skPointsUrl` = adresa
+ *   obce-geo.json (body obcí SR), bez nej sa otras pri Slovensku nehľadá; `storage` drží pamäť videných.
  */
 export function createNowStrip({
   doc = document, win = globalThis.window, translate, lang = () => 'sk', now = () => Date.now(),
@@ -64,6 +82,8 @@ export function createNowStrip({
     return res.ok ? res.json() : null;
   },
   actions = {},
+  skPointsUrl = null,
+  storage = (() => { try { return globalThis.localStorage ?? null; } catch { return null; } })(),
 } = {}) {
   const root = doc.createElement('section');
   root.id = 'oko-now';
@@ -102,8 +122,24 @@ export function createNowStrip({
   let inFlight = null;
   /** Obrázok k hláseniu podľa id položky: objekt, null (nenašiel sa) alebo chýba (ešte sa nehľadal). */
   const reportMedia = {};
+  /** Body obcí SR (až keď ich treba) a pamäť videných z MINULEJ návštevy — počas tejto sa nemení. */
+  let skPoints = null;
+  const readSeen = () => { try { return parseSeen(storage?.getItem?.(NOW_SEEN_STORAGE_KEY)); } catch { return null; } };
+  const seenBaseline = readSeen();
+  /** Zapíše, že návštevník súčasné položky videl (rozbalil zoznam). Nabudúce už nebudú „nové". */
+  const markSeen = () => {
+    if (!items.length) return;
+    try { storage?.setItem?.(NOW_SEEN_STORAGE_KEY, serializeSeen(nextSeen(readSeen(), items, now()))); } catch { /* súkromné okno, plné úložisko */ }
+  };
 
   const isOpen = () => !list.hidden;
+  /**
+   * Je pás práve vykreslený (neskrýva ho style.css ani `hidden`)? Cez getClientRects, NIE offsetParent: ten je pri
+   * `position: fixed` v Chrome a Safari vždy null, takže pás si od vydania 0de930db myslel, že je skrytý, a Escape
+   * nezastavil (zrušil aj sledovanie letu) ani nevrátil fokus — nález kontroly 2026-11-27. Falošný DOM bez
+   * getClientRects sa berie ako vykreslený.
+   */
+  const rendered = () => (typeof root.getClientRects === 'function' ? root.getClientRects().length > 0 : true);
   const collapse = ({ refocus = false } = {}) => {
     if (list.hidden) return;
     // Najprv fokus, potom skrytie: prvok skrytý s fokusom by ho pustil na <body>.
@@ -111,11 +147,50 @@ export function createNowStrip({
     list.hidden = true;
     pill.setAttribute('aria-expanded', 'false');
   };
-  const expand = () => {
-    if (!items.length) return;
+  /**
+   * Položky, ktoré návštevník v TEJTO návšteve už videl v rozbalenom zozname. Pilulka ich prestane počítať ako
+   * nové (ako odznak neprečítaných); čip NOVÉ v riadku ostáva, aby pri ďalšom otvorení vedel, čo pribudlo.
+   */
+  const acknowledged = new Set();
+  const syncPill = () => {
+    // Podľa kľúčov videného, nie id: id otrasu sa zmení, keď pribudne riešenie druhého zdroja.
+    const newCount = items.filter((item) => isNewItem(item, seenBaseline) && !nowSeenKeys(item).some((key) => acknowledged.has(key))).length;
+    pillCount.textContent = newCount
+      ? translate(newCount === 1 ? 'now.badge.new.one' : newCount <= 4 ? 'now.badge.new.few' : 'now.badge.new.many', { n: newCount })
+      : String(items.length);
+    pill.className = newCount ? 'oko-now-pill has-new' : 'oko-now-pill';
+  };
+  /** Návštevník súčasné položky vidí v rozbalenom zozname: zapísať do pamäte a prestať ich počítať na pilulke. */
+  const acknowledge = () => {
+    markSeen();
+    for (const item of items) for (const key of nowSeenKeys(item)) acknowledged.add(key);
+    syncPill();
+  };
+  /**
+   * Dá sa pás práve otvoriť? Skúša sa s odkrytým zoznamom: zbalenú pilulku skrýva aj riadok načítavania, otvorený
+   * zoznam nie — ale téma na telefóne, uvítanie, výsuv, rám KARTA či kokpit skrývajú pás celý.
+   */
+  const canShow = () => {
+    if (!items.length) return false;
+    if (!list.hidden) return rendered();
+    list.hidden = false;
+    const ok = rendered();
+    list.hidden = true;
+    return ok;
+  };
+  /**
+   * @param {{focus?: boolean}} [o] `focus` presunie fokus na prvý riadok (otvorenie z palety klávesnicou).
+   * @returns {boolean} otvoril sa? Kde je pás skrytý, neotvorí sa: zoznam by nebolo vidno, a pritom by skryl čip
+   *   témy (pravidlo :has v style.css) a zapísal položky ako videné.
+   */
+  const expand = ({ focus = false } = {}) => {
+    if (!canShow()) return false;
     list.hidden = false;
     pill.setAttribute('aria-expanded', 'true');
+    acknowledge();
     void loadMedia();
+    if (focus) { try { list.children[0]?.children[0]?.focus?.(); } catch { /* fokus je doplnok */ } }
+    return true;
   };
 
   /** Náhľad vpravo v riadku: obrázok alebo video zo zdroja (odkaz na zdroj), inak mapka miesta. */
@@ -193,8 +268,9 @@ export function createNowStrip({
   const render = () => {
     const nowMs = now();
     const texts = items.map((item) => nowItemText(item, translate, { lang: lang(), nowMs }));
+    const fresh = items.map((item) => isNewItem(item, seenBaseline));
     // Podpis z toho, čo sa naozaj kreslí (aj „pred 12 min") — bez zmeny sa riadky nevymieňajú.
-    const sig = JSON.stringify(items.map((item, i) => [item.id, item.state, item.sourceUrl, item.sourceLabel, texts[i], reportMedia[item.id]?.thumb || '']));
+    const sig = JSON.stringify(items.map((item, i) => [item.id, item.state, item.sourceUrl, item.sourceLabel, texts[i], reportMedia[item.id]?.thumb || '', fresh[i]]));
     if (sig === lastSig) return;
     lastSig = sig;
 
@@ -225,6 +301,12 @@ export function createNowStrip({
       meta.className = 'oko-now-row-meta';
       meta.textContent = text.meta;
       row.append(title, meta);
+      if (fresh[index]) {
+        const chip = doc.createElement('span');
+        chip.className = 'oko-now-chip is-new';
+        chip.textContent = translate('now.chip.new');
+        row.append(chip);
+      }
       text.chips.forEach((chipText, chipIndex) => {
         const chip = doc.createElement('span');
         // Čip ZASTARANÉ je vždy prvý (nowItemText) — vlastná trieda, nie poradie v DOM.
@@ -255,13 +337,19 @@ export function createNowStrip({
       list.append(li);
     });
     // Mapky sú z dlaždíc OpenStreetMap — autorstvo musí byť vidno pri nich, nielen v kreditoch glóbusu.
-    if (usesMap) {
+    // Incidenty UKMTO sú pod Open Government Licence — tá žiada uviesť zdroj aj licenciu.
+    const credits = [];
+    if (usesMap) credits.push(translate('now.map-credit'));
+    if (items.some((item) => item.kind === 'ukmto')) credits.push(translate('now.ukmto-credit'));
+    if (credits.length) {
       const credit = doc.createElement('li');
       credit.className = 'oko-now-credit';
-      credit.textContent = translate('now.map-credit');
+      credit.textContent = credits.join(' · ');
       list.append(credit);
     }
-    pillCount.textContent = String(items.length);
+    // Vracajúci sa návštevník vidí na pilulke, koľko položiek pribudlo; inak celkový počet. Položka, ktorá pribudla
+    // pri OTVORENOM zozname, je hneď videná (inak by pilulka hlásila „1 nová" nad zoznamom, v ktorom ju vidno).
+    if (isOpen() && items.length) acknowledge(); else syncPill();
     root.hidden = items.length === 0;
     if (!items.length) { collapse(); return; }
     if (Number.isFinite(scroll)) list.scrollTop = scroll;
@@ -283,7 +371,15 @@ export function createNowStrip({
         // časom vyradia (otras po 24 h, výstraha po skončení, hlásenie po 30 h).
         else if (lastGood[key]) feeds[key] = { ...lastGood[key], stale: true };
       }
-      items = buildNowItems(feeds, now());
+      // Body obcí SR (~35 KB) len keď je v dosahu Slovenska kandidát — bežný deň sa nesťahujú vôbec.
+      if (!skPoints && skPointsUrl && needsSkPoints(feeds, now())) {
+        try {
+          const points = slovakiaPointsFromObce(await fetchJson(skPointsUrl));
+          if (points.length) skPoints = points;
+        } catch { /* skúsi sa pri ďalšej obnove */ }
+        if (destroyed) return items;
+      }
+      items = buildNowItems(feeds, now(), { skPoints });
       render();
       return items;
     })();
@@ -291,10 +387,9 @@ export function createNowStrip({
   };
 
   pill.addEventListener('click', () => { if (isOpen()) collapse(); else expand(); });
-  /** Je pás práve vykreslený? V režimoch, kde ho style.css skrýva, Escape neberie. */
-  const rendered = () => root.offsetParent !== null || root.offsetParent === undefined;
   const onKey = (event) => {
     if (event?.key !== 'Escape' || !isOpen()) return;
+    // V režimoch, kde pás style.css skrýva, Escape neberie (len sa potichu zbalí).
     if (!rendered()) { collapse(); return; }
     event.preventDefault?.();
     event.stopImmediatePropagation?.();
@@ -318,6 +413,7 @@ export function createNowStrip({
     load,
     items: () => items.slice(),
     isOpen,
+    canShow,
     expand,
     collapse,
     destroy() {

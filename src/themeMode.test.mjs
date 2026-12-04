@@ -483,3 +483,26 @@ test('štýly: čip má svoju vrstvu, na telefóne berie miesto pilulky a ustupu
   assert.doesNotMatch(block, /#[0-9a-fA-F]{3,8}\b(?![^{]*\{)/, 'len tokeny, žiadna farba natvrdo');
   assert.match(read('./ukraineEventsLayer.js'), /'\.oko-now-pill', '\.oko-now-list', '#oko-theme'/, 'karty správ sa čipu vyhnú');
 });
+
+// 2026-11-27: téma s vlastným cieľom (incident z pásu otvorí svoje dejisko, nie prehľad regiónu).
+test('vstup s vlastnou akciou: tá istá téma a snímka, iný cieľ; bežiaca téma nič nespúšťa; holá cesta spustí práve ju', async () => {
+  const w = world();
+  const ran = [];
+  const mode = createThemeMode({ ...w.deps, runs: { mideast: () => { ran.push('prehľad'); } } });
+  let ctxSeen = null;
+  assert.equal(await mode.enter('mideast', { run: (ctx) => { ctxSeen = ctx; ran.push('dejisko'); } }), true);
+  assert.deepEqual(ran, ['dejisko'], 'prehľad regiónu sa nespustil');
+  assert.equal(mode.active, 'mideast');
+  assert.equal(ctxSeen.isCurrent(), true);
+  assert.ok(mode.saved, 'snímka pre Späť vznikla');
+  assert.equal(await mode.enter('mideast', { run: () => { ran.push('znova'); } }), true);
+  assert.deepEqual(ran, ['dejisko'], 'bežiaca téma vlastnú akciu nespúšťa — cieľ si zmení volajúci');
+  await mode.back();
+  assert.equal(ctxSeen.isCurrent(), false);
+
+  const blocked = world({ allowed: false });
+  const bare = [];
+  const none = createThemeMode({ ...blocked.deps, runs: { mideast: () => { bare.push('prehľad'); } } });
+  assert.equal(await none.enter('mideast', { run: () => { bare.push('dejisko'); } }), false);
+  assert.deepEqual(bare, ['dejisko'], 'kde sa režim nezakladá, beží vlastná akcia holá');
+});

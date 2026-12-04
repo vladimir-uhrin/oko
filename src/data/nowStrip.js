@@ -10,9 +10,21 @@
 //   • ukraine   — /api/ukraine/report: denné hlásenie Generálneho štábu Ukrajiny.
 // Text tvrdí len to, čo zdroj: hlásenie GŠ je vždy označené ako oficiálne jednostranné hlásenie, príznak
 // tsunami sa nikdy nepíše ako varovanie, čas výstrahy je „od najskoršieho začiatku", nie spoločný koniec.
-// Odložené na verziu 2: otras pri Slovensku (EMSC), incidenty UKMTO, bodka „nové", smer frontu v titulku.
+// Verzia 2 (2026-11-27) pridáva dva druhy a pamäť videných položiek:
+//   • quake-sk  — /api/earthquakes/usgs + /emsc: otras, ktorý môže byť citeľný na Slovensku. Rozhoduje
+//                 TÁ ISTÁ logika ako push upozornenie (quakeAlert.js slovakiaReach, M ≥ 3, odhad dosahu
+//                 z magnitúdy siaha k obci SR) — pás a upozornenie sa nesmú rozísť. Citeľnosť je ODHAD
+//                 a čip to hovorí; „na Slovensku" sa netvrdí (stred obce pri hranici to nedokáže), región
+//                 je ten, ktorý uvádza zdroj.
+//   • ukmto     — /api/mideast/events/ukmto: najzávažnejší námorný incident za 48 h. Je to HLÁSENÁ udalosť
+//                 („UKMTO has received a report…"), čip to hovorí; upozornenia a rušenie navigácie nie.
+//   • „NOVÉ"    — položka, ktorú návštevník pri minulej návšteve nevidel (nowSeenKeys, isNewItem, nextSeen).
+// Stále odložené: smer frontu v titulku, štátny let, výpadok.
 
 import { WARNING_LEVELS, isActiveAt, warningTimeLabel } from './weatherWarnings.js';
+import { distanceKm, earthquakeFeltRadiusM, mergeEarthquakeCatalogs } from './earthquakeCatalog.js';
+import { QUAKE_ALERT_MIN_MAG, slovakiaReach, solutionIds } from './quakeAlert.js';
+import { UKMTO_SITE_URL, ukmtoSlug } from './ukmto.js';
 
 export const NOW_MAX_ITEMS = 5;
 export const NOW_MAX_PER_KIND = 2;
@@ -26,7 +38,28 @@ export const NOW_WARNING_AHEAD_MS = 24 * HOUR_MS;
 /** 1. stupeň (žltá) je bežný — do pásu len keď platí aspoň v toľkých okresoch. */
 export const NOW_WARNING_YELLOW_MIN_DISTRICTS = 20;
 /** Po koľkých minútach bez obnovy je odpoveď zdroja zastaraná. */
-export const NOW_STALE_AFTER_MIN = Object.freeze({ quake: 15, warning: 30, ukraine: 26 * 60 });
+export const NOW_STALE_AFTER_MIN = Object.freeze({ quake: 15, warning: 30, ukraine: 26 * 60, ukmto: 90 });
+
+/** Stred Slovenska a najväčšia vzdialenosť jeho obce od stredu (s rezervou; stráži test nad obce-geo.json). */
+export const NOW_SK_CENTER = Object.freeze({ lat: 48.67, lon: 19.7 });
+export const NOW_SK_RADIUS_KM = 240;
+/** Výška kamery nad otrasom pri Slovensku (km) — v zábere ohnisko aj kus Slovenska. */
+export const NOW_SK_QUAKE_VIEW_KM = 650;
+/** Krajské mestá: 2. pád (quakeAlert.js SK_REFERENCE_CITIES) → 1. pád pre anglický text. */
+export const SK_CITY_NOMINATIVE = Object.freeze({
+  Bratislavy: 'Bratislava', Trnavy: 'Trnava', Nitry: 'Nitra', 'Trenčína': 'Trenčín',
+  'Žiliny': 'Žilina', 'Banskej Bystrice': 'Banská Bystrica', 'Prešova': 'Prešov', 'Košíc': 'Košice',
+});
+
+/** Incident UKMTO patrí do pásu, keď sa oň vie najviac 48 h a stal sa najviac pred 7 dňami. */
+export const NOW_UKMTO_WINDOW_MS = 48 * HOUR_MS;
+export const NOW_UKMTO_MAX_AGE_MS = 7 * 24 * HOUR_MS;
+/** Druhy incidentov UKMTO v páse a ich priorita. Upozornenia (advisory) a rušenie navigácie nie — sú bežné. */
+export const NOW_UKMTO_PRIORITY = Object.freeze({ hijack: 75, kidnap: 75, attack: 72, boarding: 62, suspicious: 45 });
+
+/** Ako dlho si pamätať videné položky a koľko najviac. */
+export const NOW_SEEN_KEEP_MS = 14 * 24 * HOUR_MS;
+export const NOW_SEEN_MAX = 200;
 
 const PAGER_RANK = Object.freeze({ red: 3, orange: 2, yellow: 1 });
 /**
@@ -50,12 +83,15 @@ export function feedState(fetchedAt, nowMs, staleAfterMin, staleFlag = false) {
  * Silné otrasy za 24 h. Úroveň A: M ≥ 6 alebo PAGER žltá/oranžová/červená (najviac 2). Ak nič, úroveň B:
  * jeden najsilnejší s M ≥ 5 (pri zhode magnitúdy najnovší). Holý príznak tsunami pri slabom otrase úroveň A
  * nezakladá (naživo 2026-11-11: M4,7 s príznakom by predbehol päť otrasov M5,1).
+ * `excludeIds` = riešenia, ktoré už nesie položka „otras pri Slovensku" — vylúčia sa PRED výberom, aby ich miesto
+ * dostal ďalší svetový otras (po výbere by riadok jednoducho chýbal).
  */
-export function pickQuakes(payload, nowMs) {
+export function pickQuakes(payload, nowMs, { excludeIds = null } = {}) {
   const records = Array.isArray(payload?.records) ? payload.records : [];
   const state = feedState(payload?.fetchedAt, nowMs, NOW_STALE_AFTER_MIN.quake, payload?.stale);
   const recent = records.filter((r) => r && Number.isFinite(r.mag) && Number.isFinite(r.lat) && Number.isFinite(r.lon)
-    && Number.isFinite(r.time) && nowMs - r.time >= 0 && nowMs - r.time <= NOW_QUAKE_WINDOW_MS)
+    && Number.isFinite(r.time) && nowMs - r.time >= 0 && nowMs - r.time <= NOW_QUAKE_WINDOW_MS
+    && !(excludeIds && excludeIds.has(r.id || `USGS:${r.sourceId}`)))
     // Zaokrúhlené raz: výber, poradie aj titulok vidia to isté číslo (5,95 sa píše „M6,0" a aj sa tak triedi).
     .map((r) => ({ ...r, mag: Math.round(r.mag * 10) / 10 }));
   const byStrength = (a, b) => quakeRank(b) - quakeRank(a) || b.mag - a.mag || b.time - a.time;
@@ -96,12 +132,14 @@ export function pickWarning(payload, nowMs) {
     if (Number.isFinite(off) && off <= nowMs) continue; // už skončila
     const key = `${w.level}|${w.type}`;
     let g = groups.get(key);
-    if (!g) { g = { level: w.level, type: w.type, all: new Set(), activeCodes: new Set(), onset: Infinity, web: null }; groups.set(key, g); }
+    if (!g) { g = { level: w.level, type: w.type, all: new Set(), activeCodes: new Set(), onset: Infinity, sent: Infinity, web: null }; groups.set(key, g); }
     const codes = Array.isArray(w.codes) && w.codes.length ? w.codes : [w.id];
     const active = isActiveAt(w, nowMs);
     for (const code of codes) { g.all.add(String(code)); if (active) g.activeCodes.add(String(code)); }
     const on = Date.parse(w.onset || '');
     if (!active && Number.isFinite(on)) g.onset = Math.min(g.onset, on);
+    const sent = Date.parse(w.sent || '');
+    if (Number.isFinite(sent)) g.sent = Math.min(g.sent, sent);
     if (!g.web && typeof w.web === 'string' && /^https?:\/\//.test(w.web)) g.web = w.web;
   }
   const eligible = [...groups.values()].filter((g) => {
@@ -119,6 +157,10 @@ export function pickWarning(payload, nowMs) {
   const active = g.activeCodes.size > 0;
   return [{
     id: `warning:${g.level}:${g.type}`,
+    // Pamäť videných: tá istá úroveň a druh je „nové" až vtedy, keď boli VŠETKY platné záznamy vydané po tom, čo
+    // ich návštevník naposledy videl (nová epizóda alebo celé nové vydanie). Kľúč s hodinou začiatku sa menil, keď
+    // staršie záznamy vypršali, a tá istá výstraha bola ráno znova NOVÁ (nález kontroly nad živými dátami).
+    ...(Number.isFinite(g.sent) ? { seenAfter: g.sent } : {}),
     kind: 'warning',
     priority: g.level === 4 ? 100 : g.level === 3 ? 80 : 50,
     timeMs: active ? nowMs : g.onset,
@@ -166,14 +208,156 @@ export function pickUkraineReport(payload, nowMs) {
 }
 
 /**
- * Výsledný zoznam: podľa priority, potom novšie skôr; najviac NOW_MAX_PER_KIND na druh a NOW_MAX_ITEMS spolu.
- * @param {{ quakes?: object, warnings?: object, ukraine?: object }} feeds odpovede koncových bodov (chýbajúca = bez položiek)
+ * Hrubé sito: môže byť tento záznam otrasom citeľným na Slovensku? M ≥ 3 (prah push upozornenia), posledných
+ * 24 h a odhad dosahu siaha aspoň k okraju kruhu okolo Slovenska. Presné rozhodnutie robí až slovakiaReach
+ * nad bodmi obcí — sito len rozhoduje, či sa ich oplatí načítať. Pure.
  */
-export function buildNowItems(feeds, nowMs) {
+export function quakeNearSlovakia(r, nowMs) {
+  if (!r || !Number.isFinite(r.mag) || !Number.isFinite(r.lat) || !Number.isFinite(r.lon) || !Number.isFinite(r.time)) return false;
+  if (r.mag < QUAKE_ALERT_MIN_MAG || nowMs - r.time < 0 || nowMs - r.time > NOW_QUAKE_WINDOW_MS) return false;
+  return distanceKm(r, NOW_SK_CENTER) - NOW_SK_RADIUS_KM <= earthquakeFeltRadiusM(r.mag) / 1000;
+}
+
+/**
+ * Otrasy za 24 h zo záznamov USGS a EMSC, SPOJENÉ ako vo vrstve a v strážcovi upozornení (quakeWatch.js): o otrase
+ * rozhoduje zobrazované riešenie spojeného otrasu, nie každé riešenie zvlášť. Bez toho by pás pri USGS M2,9
+ * a EMSC M3,1 tvrdil citeľnosť, ktorú strážca neuzná, a ten istý otras by mohol mať dva riadky. Pure.
+ */
+function recentQuakeEvents(feeds, nowMs) {
+  const records = [
+    ...(Array.isArray(feeds?.quakes?.records) ? feeds.quakes.records : []),
+    ...(Array.isArray(feeds?.emsc?.records) ? feeds.emsc.records : []),
+  ].filter((r) => r && (r.source === 'USGS' || r.source === 'EMSC') && typeof r.id === 'string' && r.id
+    && Number.isFinite(r.mag) && Number.isFinite(r.lat) && Number.isFinite(r.lon) && Number.isFinite(r.time)
+    && nowMs - r.time >= 0 && nowMs - r.time <= NOW_QUAKE_WINDOW_MS);
+  return mergeEarthquakeCatalogs(records);
+}
+
+/** Treba načítať body obcí? Len keď hrubým sitom prejde aspoň jeden spojený otras (bežný deň nie). Pure. */
+export function needsSkPoints(feeds, nowMs) {
+  return recentQuakeEvents(feeds, nowMs).some((event) => quakeNearSlovakia(event, nowMs));
+}
+
+/** „NORTHERN HUNGARY" → „Northern Hungary"; text so zmiešanou veľkosťou ostáva. Pure. */
+export function tidyPlace(place) {
+  const s = typeof place === 'string' ? place.trim() : '';
+  if (!s || s !== s.toUpperCase()) return s || null;
+  return s.toLowerCase().replace(/(^|[\s,(/-])(\p{L})/gu, (m, sep, ch) => sep + ch.toUpperCase());
+}
+
+/** Stránka udalosti u zdroja: USGS má vlastnú, EMSC stránku SeismicPortal (katalóg nesie len adresu JSON). Pure. */
+export function quakeSourceUrl(event) {
+  if (event?.source === 'EMSC') {
+    const id = String(event.sourceId || '');
+    return /^[0-9A-Za-z_.-]{6,40}$/.test(id) ? `https://www.seismicportal.eu/eventdetails.html?unid=${encodeURIComponent(id)}` : null;
+  }
+  return typeof event?.url === 'string' && /^https:\/\/earthquake\.usgs\.gov\//.test(event.url) ? event.url : null;
+}
+
+/**
+ * Otras, ktorý môže byť citeľný na Slovensku (najsilnejší za 24 h, pri zhode najnovší). Záznamy USGS a EMSC
+ * sa spoja ako vo vrstve a v strážcovi upozornení; rozhoduje slovakiaReach nad bodmi obcí (surová magnitúda,
+ * ako pri upozornení — zaokrúhľuje sa len titulok). Bez bodov obcí nič nevráti.
+ * @param {{ quakes?: object, emsc?: object }} feeds
+ * @param {Array<[number, number]>|null} points body obcí SR (quakeAlert.js slovakiaPointsFromObce)
+ */
+export function pickQuakeSk(feeds, points, nowMs) {
+  if (!Array.isArray(points) || !points.length) return [];
+  const near = recentQuakeEvents(feeds, nowMs).filter((event) => quakeNearSlovakia(event, nowMs));
+  if (!near.length) return [];
+  const states = {
+    USGS: feedState(feeds?.quakes?.fetchedAt, nowMs, NOW_STALE_AFTER_MIN.quake, feeds?.quakes?.stale),
+    EMSC: feedState(feeds?.emsc?.fetchedAt, nowMs, NOW_STALE_AFTER_MIN.quake, feeds?.emsc?.stale),
+  };
+  const felt = [];
+  for (const event of near) {
+    const reach = slovakiaReach(event, points);
+    if (reach?.felt) felt.push({ event, reach });
+  }
+  felt.sort((a, b) => b.event.mag - a.event.mag || b.event.time - a.event.time);
+  return felt.slice(0, 1).map(({ event, reach }) => {
+    const ids = solutionIds(event);
+    const mag = Math.round(event.mag * 10) / 10;
+    return {
+      id: `quake-sk:${event.id}`,
+      // Id spojeného otrasu sa zmení, keď pribudne riešenie druhého zdroja — videné sa pamätá podľa všetkých riešení
+      // (a rovnakým kľúčom ako svetový otras, aby ten istý otras nebol „nový" dvakrát).
+      seenKeys: ids.map((id) => `quake:${id}`),
+      solutionIds: ids,
+      kind: 'quake-sk',
+      priority: 98,
+      timeMs: event.time,
+      state: states[event.source] || 'live',
+      mag,
+      place: tidyPlace(event.place),
+      lat: event.lat,
+      lon: event.lon,
+      city: reach.city.name,
+      cityKm: reach.city.km,
+      automatic: event.status === 'automatic',
+      sourceLabel: event.source,
+      sourceUrl: quakeSourceUrl(event),
+      focus: { type: 'quake', id: event.id, lat: event.lat, lon: event.lon, mag: event.mag, heightKm: NOW_SK_QUAKE_VIEW_KM },
+    };
+  });
+}
+
+/**
+ * Kľúč prekladu druhu incidentu: slovník panela a mapy (mideast.ukmto.type.*); len pokus o nalodenie má vlastný
+ * text — trieda „boarding" ho v paneli spája s dokonaným nalodením. Pure.
+ */
+export function ukmtoTypeKey(type) {
+  return type === 'boarding-attempt' ? 'now.ukmto.type.boarding-attempt' : `mideast.ukmto.type.${type}`;
+}
+
+/**
+ * Najzávažnejší námorný incident UKMTO (pri zhode najnovší): vie sa oň najviac 48 h (čas zverejnenia, inak čas
+ * udalosti) a stal sa najviac pred 7 dňami. Vždy stav „reported" — UKMTO hlási, čo mu oznámil kapitán alebo firma.
+ * @param {{ incidents?: Array<object>, fetchedAt?: number, stale?: boolean }} payload /api/mideast/events/ukmto
+ */
+export function pickUkmto(payload, nowMs) {
+  const incidents = Array.isArray(payload?.incidents) ? payload.incidents : [];
+  const state = feedState(payload?.fetchedAt, nowMs, NOW_STALE_AFTER_MIN.ukmto, payload?.stale);
+  const knownAt = (it) => (Number.isFinite(it.createdAt) ? Math.max(it.t, it.createdAt) : it.t);
+  const recent = incidents.filter((it) => it && typeof it.id === 'string' && it.id && NOW_UKMTO_PRIORITY[it.type]
+    && Number.isFinite(it.t) && Number.isFinite(it.lat) && Number.isFinite(it.lon)
+    && it.t <= nowMs + HOUR_MS && nowMs - it.t <= NOW_UKMTO_MAX_AGE_MS
+    && knownAt(it) <= nowMs + HOUR_MS && nowMs - knownAt(it) <= NOW_UKMTO_WINDOW_MS);
+  recent.sort((a, b) => NOW_UKMTO_PRIORITY[b.type] - NOW_UKMTO_PRIORITY[a.type] || b.t - a.t);
+  return recent.slice(0, 1).map((it) => ({
+    id: `ukmto:${it.id}`,
+    kind: 'ukmto',
+    priority: NOW_UKMTO_PRIORITY[it.type],
+    timeMs: it.t,
+    state: state === 'stale' ? 'stale' : 'reported',
+    // Trieda „boarding" spája nelegálne nalodenie aj pokus oň — text ich musí rozlíšiť.
+    type: it.type === 'boarding' && /attempt/i.test(String(it.typeName || '')) ? 'boarding-attempt' : it.type,
+    place: typeof it.place === 'string' && it.place.trim() ? it.place.trim() : null,
+    ref: typeof it.ref === 'string' && /^\d{1,3}-\d{2}$/.test(it.ref) ? it.ref : null,
+    lat: it.lat,
+    lon: it.lon,
+    sourceLabel: 'UKMTO',
+    sourceUrl: UKMTO_SITE_URL,
+    focus: { type: 'ukmto', lat: it.lat, lon: it.lon },
+  }));
+}
+
+/**
+ * Výsledný zoznam: podľa priority, potom novšie skôr; najviac NOW_MAX_PER_KIND na druh a NOW_MAX_ITEMS spolu.
+ * Otras citeľný na Slovensku sa neukáže druhýkrát ako svetový.
+ * @param {{ quakes?: object, emsc?: object, warnings?: object, ukraine?: object, ukmto?: object }} feeds odpovede
+ *   koncových bodov (chýbajúca = bez položiek)
+ * @param {{ skPoints?: Array<[number, number]>|null }} [o] body obcí SR (bez nich sa otras pri Slovensku nehľadá)
+ */
+export function buildNowItems(feeds, nowMs, { skPoints = null } = {}) {
+  const nearSk = pickQuakeSk(feeds, skPoints, nowMs);
+  const nearSkIds = new Set(nearSk.flatMap((item) => item.solutionIds));
   const all = [
-    ...pickQuakes(feeds?.quakes, nowMs),
+    ...nearSk,
+    ...pickQuakes(feeds?.quakes, nowMs, { excludeIds: nearSkIds }),
     ...pickWarning(feeds?.warnings, nowMs),
     ...pickUkraineReport(feeds?.ukraine, nowMs),
+    ...pickUkmto(feeds?.ukmto, nowMs),
   ];
   all.sort((a, b) => b.priority - a.priority || b.timeMs - a.timeMs);
   const perKind = new Map();
@@ -220,6 +404,30 @@ export function nowItemText(item, t, { lang = 'sk', nowMs }) {
     const place = item.place || `${item.lat.toFixed(1)}°, ${item.lon.toFixed(1)}°`;
     return { title: t('now.quake.title', { mag: mag(item.mag), place }), meta: `${item.sourceLabel} · ${t(ago.key, { n: ago.n })}`, chips };
   }
+  if (item.kind === 'quake-sk') {
+    const ago = agoParts(item.timeMs, nowMs);
+    chips.push(t('now.chip.felt-sk'));
+    if (item.automatic) chips.push(t('now.chip.automatic'));
+    const city = lang === 'sk' ? item.city : (SK_CITY_NOMINATIVE[item.city] || item.city);
+    return {
+      title: t('now.quakesk.title', { mag: mag(item.mag), km: item.cityKm, city }),
+      meta: [item.sourceLabel, item.place, t(ago.key, { n: ago.n })].filter(Boolean).join(' · '),
+      chips,
+    };
+  }
+  if (item.kind === 'ukmto') {
+    const ago = agoParts(item.timeMs, nowMs);
+    chips.push(t('now.chip.reported'));
+    // Miesto tým istým slovníkom ako panel a bublina na mape (mideast.ukmto.p.*); neznáme miesto ostáva textom zdroja.
+    const placeKey = `mideast.ukmto.p.${ukmtoSlug(item.place)}`;
+    const placeName = item.place ? t(placeKey) : '';
+    const place = (placeName && placeName !== placeKey ? placeName : item.place) || `${item.lat.toFixed(1)}°, ${item.lon.toFixed(1)}°`;
+    return {
+      title: t('now.ukmto.title', { type: t(ukmtoTypeKey(item.type)), place }),
+      meta: `${item.sourceLabel}${item.ref ? ` ${item.ref}` : ''} · ${t(ago.key, { n: ago.n })}`,
+      chips,
+    };
+  }
   if (item.kind === 'warning') {
     const count = t(districtsKey(item.districts), { n: item.districts });
     const when = item.active ? t('warn.active') : item.onsetMs ? t('now.warning.from', { when: warningTimeLabel(new Date(item.onsetMs).toISOString(), lang) }) : t('warn.upcoming');
@@ -248,6 +456,10 @@ const TILE = 256;
 export function nowItemMap(item) {
   if (item?.kind === 'quake' && Number.isFinite(item.focus?.lat) && Number.isFinite(item.focus?.lon)) {
     return { lat: item.focus.lat, lon: item.focus.lon, zoom: 2, marker: true }; // ~50° šírky: aj ohnisko v oceáne má v zábere pevninu
+  }
+  // Otras pri Slovensku: priblíženie 5 má v zábere ~6° dĺžky — ohnisko aj kus Slovenska; incident lode: more a pobrežie.
+  if ((item?.kind === 'quake-sk' || item?.kind === 'ukmto') && Number.isFinite(item.focus?.lat) && Number.isFinite(item.focus?.lon)) {
+    return { lat: item.focus.lat, lon: item.focus.lon, zoom: item.kind === 'ukmto' ? 4 : 5, marker: true };
   }
   if (item?.kind === 'warning') return { lat: 48.7, lon: 19.7, zoom: 5, marker: false }; // celé Slovensko
   if (item?.kind === 'ukraine') return { lat: 48.6, lon: 32.5, zoom: 3, marker: false }; // celá Ukrajina
@@ -304,4 +516,54 @@ export function pickReportMedia(media, reportedAtMs) {
     if (!best || Math.abs(dt) < Math.abs(best.dt)) best = { dt, kind: m.kind, thumb: m.thumb, url: m.url, channel: String(m.channel || '') };
   }
   return best ? { kind: best.kind, thumb: best.thumb, url: best.url, channel: best.channel } : null;
+}
+
+// ── „NOVÉ" — čo návštevník pri minulej návšteve nevidel (2026-11-27) ─────────────────────────────────
+// Dôvod vrátiť sa: pri druhej návšteve pás povie, čo pribudlo. Pri PRVEJ návšteve nie je nové nič (všetko by
+// bolo „nové" a značka by nič neznamenala) — pamäť vznikne až prvým rozbalením zoznamu.
+
+/** Kľúče, podľa ktorých sa položka pamätá ako videná. Pure. */
+export function nowSeenKeys(item) {
+  const keys = Array.isArray(item?.seenKeys) ? item.seenKeys.filter((k) => typeof k === 'string' && k) : [];
+  return keys.length ? keys : [item?.id].filter((k) => typeof k === 'string' && k);
+}
+
+/** Uložená pamäť videných → Map(kľúč → čas), alebo null, keď žiadna nie je (prvá návšteva) či je poškodená. Pure. */
+export function parseSeen(raw) {
+  if (typeof raw !== 'string' || !raw) return null;
+  try {
+    const json = JSON.parse(raw);
+    if (!json || json.v !== 1 || !json.seen || typeof json.seen !== 'object' || Array.isArray(json.seen)) return null;
+    const out = new Map();
+    for (const [key, at] of Object.entries(json.seen)) if (key && Number.isFinite(at)) out.set(key, at);
+    return out;
+  } catch { return null; }
+}
+
+/** Map videných → text na uloženie. Pure. */
+export function serializeSeen(seen) {
+  return JSON.stringify({ v: 1, seen: Object.fromEntries(seen instanceof Map ? seen : []) });
+}
+
+/**
+ * Je položka nová oproti pamäti z minulej návštevy? Bez pamäte (prvá návšteva) nie je nové nič. Položka
+ * s `seenAfter` (výstraha: čas najstaršieho platného vydania) je videná len vtedy, keď ju návštevník videl
+ * až po tom čase. Pure.
+ */
+export function isNewItem(item, seen) {
+  if (!(seen instanceof Map)) return false;
+  const keys = nowSeenKeys(item);
+  const after = Number.isFinite(item?.seenAfter) ? item.seenAfter : -Infinity;
+  return keys.length > 0 && !keys.some((key) => seen.has(key) && seen.get(key) >= after);
+}
+
+/**
+ * Pamäť po zhliadnutí položiek: ich kľúče s časom `nowMs`, bez záznamov starších než NOW_SEEN_KEEP_MS,
+ * najviac NOW_SEEN_MAX najnovších. Vstup nemení. Pure.
+ */
+export function nextSeen(seen, items, nowMs) {
+  const out = new Map(seen instanceof Map ? seen : []);
+  for (const item of Array.isArray(items) ? items : []) for (const key of nowSeenKeys(item)) out.set(key, nowMs);
+  const kept = [...out].filter(([, at]) => nowMs - at <= NOW_SEEN_KEEP_MS).sort((a, b) => b[1] - a[1]).slice(0, NOW_SEEN_MAX);
+  return new Map(kept);
 }

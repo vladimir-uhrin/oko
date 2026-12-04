@@ -289,3 +289,18 @@ test('KARTA (etapa 7, 2026-11-06): pozemné dejiská so sídlami sa otvárajú v
   assert.equal((scenes.match(/kartaOverlay\?\.setSuspended\?\.\(false\);/g) || []).length, 4, 'front, úžina, všeobecný rám a odchod zo scény (leaveScene) ho uvoľnia');
   assert.match(scenes, /buildMideastDigest\(\{ incidents: value\(meInc\), alerts: value\(meAl\), humanitarian: value\(meHum\), internet: value\(meNet\)/, 'denný sumár Blízkeho východu v prehľade konfliktov');
 });
+
+// 2026-11-27 (pás „Čo sa deje teraz" verzia 2): incident UKMTO otvorí dejisko, v ktorom leží.
+test('theatreForPoint: najmenšie dejisko bez KARTY, potom s KARTOU, prehľad posledný; mimo rámcov null', async () => {
+  const { theatreForPoint } = await import('./mideastTheatres.js');
+  assert.equal(theatreForPoint(26.1, 56.55), 'hormuz', 'Hormuzský prieliv: Hormuz pred Zálivom a Iránom (menší rámec)');
+  assert.equal(theatreForPoint(27.5, 50.5), 'gulf', 'stred Perzského zálivu');
+  assert.equal(theatreForPoint(13.5, 43.2), 'red-sea', 'Báb al-Mandab: námorné dejisko pred Jemenom s KARTOU');
+  assert.equal(theatreForPoint(12.8, 49.5), 'yemen', 'Adenský záliv: jediné dejisko je Jemen (KARTA) — stále lepšie než prehľad');
+  assert.equal(theatreForPoint(20, 62), 'overview', 'Arabské more: len prehľad regiónu');
+  assert.equal(theatreForPoint(5, 52), null, 'Somálska panva: mimo všetkých rámcov');
+  assert.equal(theatreForPoint(NaN, 50), null);
+  assert.equal(theatreForPoint(26, undefined), null);
+  // každé dejisko obsahuje svoj vlastný stred a pre stred vráti platné id
+  for (const scene of MIDEAST_THEATRES) assert.ok(MIDEAST_THEATRES.some((x) => x.id === theatreForPoint(scene.center.lat, scene.center.lon)), scene.id);
+});

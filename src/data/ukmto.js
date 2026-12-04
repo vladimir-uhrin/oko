@@ -48,6 +48,9 @@ export const UKMTO_TYPES = Object.freeze([
 ]);
 export const UKMTO_TYPE_OTHER = Object.freeze({ id: 'other', css: '#8aa0b6', rank: 0 });
 
+/** „Strait of Hormuz" → „strait-of-hormuz" (kľúč i18n miesta a druhu plavidla). Pure. */
+export const ukmtoSlug = (value) => String(value ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
 /** Trieda incidentu podľa názvu druhu z rozhrania. Pure. */
 export function ukmtoType(name) {
   const s = String(name ?? '').trim();

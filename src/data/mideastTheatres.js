@@ -238,6 +238,26 @@ export function theatreById(id) {
   return MIDEAST_THEATRES.find((scene) => scene.id === key) || null;
 }
 
+/**
+ * Dejisko, v ktorého rámci bod leží (2026-11-27, pás „Čo sa deje teraz": incident UKMTO otvorí svoje dejisko).
+ * Prednosť má dejisko bez KARTY (námorné a regionálne — KARTA je pre pozemné boje), potom s KARTOU, prehľad
+ * regiónu je posledný; pri zhode vyhráva menší rámec. Bod mimo všetkých rámcov = null. Pure.
+ * @param {number} lat
+ * @param {number} lon
+ * @returns {string|null} id dejiska
+ */
+export function theatreForPoint(lat, lon, theatres = MIDEAST_THEATRES) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  const inside = theatres.filter((scene) => {
+    const [w, s, e, n] = scene.rectDegrees;
+    return lon >= w && lon <= e && lat >= s && lat <= n;
+  });
+  const rank = (scene) => (scene.overview ? 2 : scene.karta ? 1 : 0);
+  const area = (scene) => (scene.rectDegrees[2] - scene.rectDegrees[0]) * (scene.rectDegrees[3] - scene.rectDegrees[1]);
+  inside.sort((a, b) => rank(a) - rank(b) || area(a) - area(b));
+  return inside[0]?.id || null;
+}
+
 /** Preložené meno dejiska (`theatre.<id>.name`), inak stabilné EN meno. */
 export function theatreLabel(scene, translate = t) {
   if (!scene) return '';

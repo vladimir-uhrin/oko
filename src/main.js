@@ -69,7 +69,7 @@ import { createCountryLabels } from './data/countryLabels.js';
 import { installFarGlobe } from './farGlobe.js';
 import { applyWheelZoom } from './wheelZoom.js';
 import { frontSceneLabel, listFrontScenes } from './ukraineFrontScenes.js';
-import { listMideastTheatres, theatreLabel } from './data/mideastTheatres.js';
+import { listMideastTheatres, theatreForPoint, theatreLabel } from './data/mideastTheatres.js';
 import { createLeftLane } from './leftLane.js';
 import { createFireNewsCard } from './fireNewsCard.js';
 import { conflictTitle, listConflicts } from './data/conflictsCatalog.js';
@@ -82,6 +82,9 @@ import { flyToGlobeView, searchAndFlyTo } from './locations.js';
 import { createAircraftSearchCommands } from './aircraftSearchCommands.js';
 import { createVesselSearchCommands } from './vesselSearchCommands.js';
 import powerPlantsSnapshotUrl from './data/local_data/power_plants/power-plants.geojsonl?url';
+// Body obcí SR pre pás „Čo sa deje teraz" (otras citeľný na Slovensku) — tu len adresa súboru; pás ho stiahne,
+// až keď je v dosahu Slovenska kandidát (src/nowStrip.js).
+import skPlacesUrl from './data/local_data/volby/obce-geo.json?url';
 import { attachVesselEstimateViewer, showRemoteVessel } from './data/vesselEstimate.js';
 import { lookupVesselInfo, realMmsiFor } from './data/vesselInfo.js';
 import { loadPortIndex as loadVesselPortIndex } from './data/vesselPortIndex.js';
@@ -1082,6 +1085,13 @@ async function init() {
           run: () => { try { dataManager.setEnabled(id, !dataManager.isEnabled(id), { origin: 'user' }); } catch { /* */ } },
         });
       }
+      // Pás „Čo sa deje teraz" (src/nowStrip.js) sa dá otvoriť aj z palety — klávesnicou sa k pilulke inak ide dlho.
+      try {
+        const nowStrip = window.__godsEyeView.nowStrip;
+        const count = nowStrip?.items?.().length || 0;
+        // Len keď sa pás dá naozaj ukázať (na telefóne ho počas témy kryje čip témy, inde uvítanie, výsuv, rám KARTA).
+        if (count && nowStrip.canShow()) cmds.push({ id: 'view:now', label: t('now.title'), hint: t('cmd.now.hint', { n: count }), group: 'view', keywords: ['teraz', 'deje', 'udalosti', 'správy', 'spravy', 'now', 'news', 'happening'], run: () => { nowStrip.expand({ focus: true }); } });
+      } catch { /* pás je voliteľný */ }
       // Témy ako režimy (src/themeMode.js): vstup do témy a návrat aj z palety.
       if (themeModeRef) {
         if (themeModeRef.active && themeModeRef.canBack()) cmds.push({ id: 'theme:back', label: t('cmd.theme.back'), group: 'view', keywords: ['späť', 'spat', 'back', 'téma', 'tema', 'topic'], run: () => { void themeModeRef.back(); } });
@@ -1406,10 +1416,11 @@ async function init() {
         void Promise.race([startSettled, new Promise((resolve) => setTimeout(resolve, 20_000))])
           .then(() => new Promise((resolve) => setTimeout(resolve, 8000)))
           .then(() => import('./nowStrip.js'))
-          .then(({ createNowStrip, quakeFilterRelax }) => {
+          .then(({ createNowStrip, quakeFilterRelax, ukmtoTypeKey }) => {
             const nowStrip = createNowStrip({
               translate: t,
               lang: currentLanguage,
+              skPointsUrl: skPlacesUrl,
               actions: {
                 quake: (focus) => {
                   // Vrstva môže mať zapnuté „len významné" alebo vyšší prah — otras z pásu by sa nevykreslil a výber
@@ -1419,7 +1430,9 @@ async function init() {
                     if (next) dataManager.setLayerParams('earthquakes', next, { origin: 'user' });
                   } catch { /* filtre sú doplnok */ }
                   // Kamera letí hneď na polohu z pásu; výber v katalógu (karta otrasu) doletí, keď sa vrstva načíta.
-                  viewer.camera.flyTo({ destination: Cesium.Cartesian3.fromDegrees(focus.lon, focus.lat, 1_400_000), duration: 2.5 });
+                  // Otras pri Slovensku má vlastnú, nižšiu výšku (focus.heightKm) — v zábere ohnisko aj kus Slovenska.
+                  const heightM = (Number.isFinite(focus.heightKm) ? focus.heightKm : 1400) * 1000;
+                  viewer.camera.flyTo({ destination: Cesium.Cartesian3.fromDegrees(focus.lon, focus.lat, heightM), duration: 2.5 });
                   void openQuakeLink({ id: focus.id, dataManager, layer: earthquakesLayer, flyTo: () => {} }).catch(() => {});
                 },
                 warnings: () => {
@@ -1428,6 +1441,33 @@ async function init() {
                   if (!onPhone()) openPanel('weather-panel', 'layers');
                 },
                 ukraine: () => { void themeMode.enter('ukraine'); },
+                // Incident UKMTO: body incidentov kreslí vrstva dejísk Blízkeho východu, preto sa otvorí téma (dá Späť)
+                // s dejiskom, v ktorom incident leží (theatreForPoint; mimo všetkých rámcov prehľad regiónu). Rámovanie
+                // dejiska však bod v zábere mať nemusí a brána priblíženia ho pri posune kamery skryje — scéna preto
+                // dostane aj samotný bod (conflictScenes.js focusScenePoint: brána, pin s popisom, kamera nad bod).
+                // Prvý pokus letel k incidentu sám z prehľadu regiónu a body zmizli (overené na snímke 2026-11-27).
+                ukmto: (focus, item) => {
+                  // Vstup alebo návrat témy práve beží: dejisko spustené počas neho by ostalo bez čipu Späť.
+                  if (themeMode.busy) return;
+                  const theatreId = theatreForPoint(focus?.lat, focus?.lon) || 'overview';
+                  const label = [item?.type ? t(ukmtoTypeKey(item.type)) : '', item?.ref ? `UKMTO ${item.ref}` : 'UKMTO'].filter(Boolean).join(' · ');
+                  const openTheatre = (ctx) => {
+                    const current = () => ctx?.isCurrent?.() !== false;
+                    if (!onPhone()) styleManager.setPanelCollapsed('mideast-panel', false, { explicit: true, persist: false, syncShare: false });
+                    return conflictScenes.load().then((scenes) => {
+                      if (!current()) return null;
+                      return Promise.resolve(conflictScenes.run('mideast', theatreId)).then(() => {
+                        if (!current()) return;
+                        // Čip „Incidenty lodí" vypnutý v tejto návšteve by nechal dejisko bez bodov — návštevník chce incident vidieť.
+                        try { window.__godsEyeView.ukmtoIncidents?.setEnabled?.(true); } catch { /* vrstva je voliteľná */ }
+                        scenes.focusScenePoint?.({ lat: focus.lat, lon: focus.lon, label });
+                      });
+                    });
+                  };
+                  // Téma už beží (návštevník je v Blízkom východe): len sa prepne dejisko, snímka pre Späť ostáva.
+                  if (themeMode.active === 'mideast') { void openTheatre().catch(() => {}); return; }
+                  void themeMode.enter('mideast', { run: openTheatre });
+                },
               },
             });
             window.__godsEyeView.nowStrip = nowStrip;

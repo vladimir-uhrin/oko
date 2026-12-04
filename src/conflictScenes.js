@@ -957,8 +957,29 @@ export function initConflictScenes(deps) {
   };
   window.__godsEyeView.leaveScene = leaveScene;
 
+  /**
+   * Bod v aktívnej scéne (2026-11-27, pás „Čo sa deje teraz": incident UKMTO). Rámovanie dejiska mieri na jeho stred
+   * so sklonom — spodný pás rámca v zábere nie je (Báb al-Mandab v dejisku Červené more, Fudžajra v Hormuze)
+   * a incidenty mimo dejísk už vôbec; brána priblíženia navyše body skryje, keď sa kamera vzdiali od stredu scény.
+   * Preto sa brána prestaví na bod, pin scény sa presunie naň (s vlastným popisom, inak by ho medzi desiatkami
+   * bodov nič neoznačilo) a kamera priletí kolmo nad neho. Bez aktívnej scény nerobí nič.
+   * @param {{lat: number, lon: number, label?: string, heightM?: number}} o
+   * @returns {boolean} podarilo sa?
+   */
+  const focusScenePoint = ({ lat, lon, label = '', heightM = 600_000 } = {}) => {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || !(activeTheatre || activeChokepoint || activeFrontScene)) return false;
+    revealGate.activate({ lat, lon });
+    setScenePin({ center: { lat, lon } }, String(label || ''));
+    try {
+      viewer.trackedEntity = undefined;
+      viewer.camera.flyTo({ destination: Cesium.Cartesian3.fromDegrees(lon, lat, heightM), duration: 2.5 });
+    } catch { /* kamera je najlepšia snaha */ }
+    return true;
+  };
+  window.__godsEyeView.focusScenePoint = focusScenePoint;
+
   return {
-    runFrontScene, runChokepointScene, runMideastTheatre, frameConflict, exportConflict, exitUkraine, leaveScene,
+    runFrontScene, runChokepointScene, runMideastTheatre, frameConflict, exportConflict, exitUkraine, leaveScene, focusScenePoint,
     activeConflict, kartaOverlay, conflictsPanel, revealGate, ukraineTimeline, ukrainePanel, mideastPanel,
     listFrontScenes, listChokepointScenes, listMideastTheatres,
   };

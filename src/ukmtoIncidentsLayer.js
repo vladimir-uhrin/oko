@@ -14,7 +14,7 @@
 // a menuje zdroj a licenciu (Open Government Licence v3.0).
 
 import * as Cesium from 'cesium';
-import { UKMTO_DAYS_DEFAULT, UKMTO_TYPES, UKMTO_TYPE_OTHER, fetchUkmto, ukmtoAge, ukmtoSummary } from './data/ukmto.js';
+import { UKMTO_DAYS_DEFAULT, UKMTO_TYPES, UKMTO_TYPE_OTHER, fetchUkmto, ukmtoAge, ukmtoSlug, ukmtoSummary } from './data/ukmto.js';
 import { currentLanguage, t } from './i18n.js';
 import { createMapHoverTip } from './mapHoverTip.js';
 
@@ -39,8 +39,8 @@ const INERT = {
 /** Farba druhu incidentu (pure). */
 export const ukmtoColour = (typeId) => (UKMTO_TYPES.find((x) => x.id === typeId) || UKMTO_TYPE_OTHER).css;
 
-/** „Strait of Hormuz" → „strait-of-hormuz" (kľúč i18n miesta a druhu plavidla). Pure. */
-export const ukmtoSlug = (value) => String(value ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+// ukmtoSlug býva v data/ukmto.js (čistý modul — používa ho aj pás „Čo sa deje teraz"); odtiaľto sa len ďalej vyváža.
+export { ukmtoSlug };
 
 /**
  * @param {object} o

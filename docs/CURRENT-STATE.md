@@ -1,5 +1,31 @@
 # God's Eye View Current State
 
+### OKO pás „Čo sa deje teraz" — pilulka s aktuálnymi udalosťami (2026-11-11, verzia 2 2026-11-27)
+
+Krok 3 auditu UI. Čistý výber a texty `src/data/nowStrip.js`, DOM `src/nowStrip.js`, zapojenie v `src/main.js`
+(blok uvítacieho pásu, lenivý import 8 s po štarte). Žiadny vlastný serverový kód — číta koncové body, ktoré
+server už cachuje; obnova raz za 10 min len na viditeľnej karte.
+
+- **Druhy položiek** (najviac 5, 2 na druh): otras citeľný na Slovensku (`quake-sk`, USGS + EMSC, tá istá logika
+  ako push upozornenie — `quakeAlert.js slovakiaReach`, M ≥ 3, 24 h; body obcí `obce-geo.json` sa sťahujú len keď
+  je kandidát v dosahu), silný otras vo svete (`quake`, USGS), výstraha SHMÚ (`warning`), ranné hlásenie GŠ
+  Ukrajiny (`ukraine`), námorný incident UKMTO (`ukmto`, najzávažnejší, o ktorom sa vie ≤ 48 h).
+- **Poctivosť textu**: citeľnosť je odhad (čip), incident UKMTO je hlásená udalosť (čip), hlásenie GŠ je
+  oficiálne jednostranné hlásenie (čip); región otrasu a miesto incidentu sú tak, ako ich uvádza zdroj.
+- **Akcie**: otras → prelet a výber v katalógu (pri Slovensku z 650 km); výstraha → vrstva výstrah a Slovensko;
+  hlásenie → téma Front na Ukrajine; incident UKMTO → téma Blízky východ s dejiskom, v ktorom incident leží
+  (`theatreForPoint`, mimo dejísk prehľad regiónu), a scéna dostane aj samotný bod (`conflictScenes.js
+  focusScenePoint`: brána priblíženia sa prestaví na bod, pin s popisom, kamera kolmo nad bod).
+- **Náhľady**: mapka z dlaždíc OpenStreetMap, pri hlásení GŠ obrázok z jeho vlastného príspevku. Pod zoznamom
+  autorstvo máp a licencia UKMTO (Open Government Licence v3.0).
+- **NOVÉ**: pamäť videných v `localStorage` (`oko:now-seen:v1`, len v prehliadači) vzniká prvým rozbalením;
+  pri ďalšej návšteve má nevidená položka čip NOVÉ a pilulka odznak „N nových", ktorý po rozbalení zmizne.
+  Výstraha je nová až vtedy, keď boli všetky jej platné záznamy vydané po poslednom zhliadnutí (`seenAfter`).
+- **Pasce**: `#oko-now` je `position: fixed`, takže `offsetParent` je v Chrome a Safari vždy `null` — či je pás
+  vykreslený, sa zisťuje cez `getClientRects()` (Escape, `canShow`); o otrase pri Slovensku rozhoduje spojený
+  otras (najprv `mergeEarthquakeCatalogs`, potom sito a `slovakiaReach`), nie každé riešenie zvlášť.
+- **Vstup**: pilulka hore v strede (telefón pod lištou), príkaz palety „Čo sa deje teraz".
+
 ### OKO témy ako režimy — čip „Téma: X · Späť" (2026-11-12)
 
 Krok 3 auditu UI (`docs/drafts/audit-ui-2026-11-09.md`). Modul `src/themeMode.js`, zapojenie v `src/main.js`
