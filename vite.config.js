@@ -31,6 +31,7 @@ import { versionedDeferredCesiumTags } from './scripts/lib/cesiumHtmlTags.mjs';
 import { eventLoopWatchPlugin } from './scripts/lib/eventLoopWatch.mjs';
 import { iconFontCacheBustPlugin } from './scripts/lib/iconFont.mjs';
 import { startupProfilePlugin } from './scripts/lib/startupProfile.mjs';
+import { runtimeProfilePlugin } from './scripts/lib/runtimeProfile.mjs';
 import { authPlugin } from './src/auth/server/plugin.js';
 import { adminPlugin, getAdminRuntime } from './src/admin/server/plugin.js';
 import { earthquakeFeedProxy } from './src/data/earthquakeFeedProxy.js';
@@ -12752,6 +12753,8 @@ export default defineConfig(({ mode }) => {
       eventLoopWatchPlugin(),
       // Jednorazový CPU profil prvej minúty po štarte — len keď existuje .gev-cache/profile-next-start.
       startupProfilePlugin({ root: __dirname }),
+      // CPU profil bežiaceho servera na požiadanie (2026-12-09) — len keď existuje .gev-cache/profile-runtime-<port>.
+      runtimeProfilePlugin({ root: __dirname }),
       // Výrez písma ikon (2026-10-31): ?v=<odtlačok> do preloadu v index.html a do @font-face v style.css.
       iconFontCacheBustPlugin({ root: __dirname }),
       // Odkaz na preloader víru s odtlačkom obsahu (Cloudflare cache) — na konci, poradie iných nemení.
