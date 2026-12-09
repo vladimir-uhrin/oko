@@ -277,6 +277,15 @@ export function openAdminStore(filename) {
       return result.changes > 0;
     },
     studioHasKey: key => Boolean(db.prepare('SELECT 1 FROM studio_drafts WHERE event_key = ?').get(key)),
+    /**
+     * Ľahké dotazy pre plánovač (2026-12-10). Hlavný obrázok návrhu leží v riadku PRED stavom, časmi a videom,
+     * takže studioGet/studioList pri každom riadku prejdú celý obrázok (ostrá databáza: 369 návrhov, 95 MB;
+     * studioList(500) ≈ 0,2 s synchrónne v hlavnom vlákne servera). Tieto dva obrázok nečítajú:
+     * existencia ide len cez index kľúča, časy vzniku cez index času + šablónu zo začiatku riadka.
+     */
+    studioExists: id => Boolean(db.prepare('SELECT 1 FROM studio_drafts WHERE id = ?').get(id)),
+    studioCreatedSince: (template, since) => db.prepare('SELECT created_at FROM studio_drafts WHERE created_at >= ? AND template = ? ORDER BY created_at')
+      .all(since, template).map(row => row.created_at),
     studioGet(id) {
       const row = db.prepare(`SELECT ${DRAFT_COLUMNS} FROM studio_drafts WHERE id = ?`).get(id);
       return row ? studioRow(row) : null;

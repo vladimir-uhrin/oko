@@ -103,3 +103,45 @@ test('hranice oblastí z buildu: 25 oblastí (24 + Krym), Kyjev bez vlastnej pol
   const verts = OBLASTS.reduce((a, o) => a + o.rings.reduce((b, r) => b + r.length, 0), 0);
   assert.ok(verts > 2000 && verts < 8000, `vrcholov ${verts}`);
 });
+
+// ---- 2026-12-10: CPU profil ostrého servera — vyhodnotenie hlásení v plánovači Štúdia blokovalo vlákno ----
+
+test('výrazy sa zdieľajú medzi volaniami: zhoda v jednom texte neposunie hľadanie v ďalšom', () => {
+  // Prvý text nájde Sumy ďaleko od začiatku; druhý ich má hneď na začiatku — spoločný výraz musí začať od nuly.
+  assert.deepEqual(names('🚀 Швидкісна ціль із заходу, курс південно-східний, у напрямку Сум.'), ['Sumy']);
+  assert.deepEqual(names('Суми — загроза КАБів!'), ['Sumy']);
+  // Pôvod („з Одещини") hľadanie neukončí: výraz pokračuje k ďalšiemu výskytu a nasledujúce volanie začína znova.
+  assert.deepEqual(names('БпЛА з Одещини курсом на Одещину.'), ['Odesa Oblast']);
+  assert.deepEqual(names('Одещина: БпЛА курсом на Ізмаїл.').slice(0, 1), ['Odesa Oblast']);
+});
+
+test('opakované hlásenie sa berie z pamäte: rovnaký výsledok, vždy nové objekty', async () => {
+  const text = '🏍 Реактивні БпЛА з Чернігівщини на Київщину у напрямку Києва.';
+  const first = alertTargets(text);
+  assert.deepEqual(first.map((t) => t.name), ['Kyiv Oblast', 'Kyiv']);
+  first[0].name = 'prepísané';
+  first.push({ name: 'navyše' });
+  const second = alertTargets(text);
+  assert.deepEqual(second.map((t) => t.name), ['Kyiv Oblast', 'Kyiv'], 'úprava výsledku sa do pamäte nedostane');
+  assert.notEqual(second[1], alertTargets(text)[1], 'každé volanie vracia nové objekty');
+  // Vlastný gazetteer pamäť obchádza (iné miesta = iný výsledok pre ten istý text).
+  assert.deepEqual(alertTargets(text, UKRAINE_GAZETTEER.filter((p) => p.name !== 'Kyiv')).map((t) => t.name), ['Kyiv Oblast']);
+  assert.deepEqual(alertTargets(text).map((t) => t.name), ['Kyiv Oblast', 'Kyiv']);
+});
+
+test('pamäť hlásení má strop a po zaplnení sa najstaršie zahodia (výsledky ostávajú správne)', async () => {
+  const { ALERT_TARGETS_CACHE_MAX } = await import('./ukraineMedia.js');
+  assert.ok(ALERT_TARGETS_CACHE_MAX >= 1000 && ALERT_TARGETS_CACHE_MAX <= 10000);
+  for (let i = 0; i < ALERT_TARGETS_CACHE_MAX + 50; i += 1) alertTargets(`č. ${i}: без цілей`);
+  assert.deepEqual(names('🛵 Ударний БпЛА у напрямку Кривого Рогу зі сходу.'), ['Kryvyi Rih']);
+});
+
+test('výrazy sa v slučke nad sídlami nezostavujú (zostavenie raz na výraz)', () => {
+  const src = readFileSync(new URL('./ukraineMedia.js', import.meta.url), 'utf8');
+  const body = src.slice(src.indexOf('function computeAlertTargets('), src.indexOf('function oblastCentre('));
+  assert.ok(body.length > 500);
+  assert.doesNotMatch(body, /new RegExp\(/, 'v tele vyhodnotenia sa výraz neskladá');
+  assert.doesNotMatch(body, /\.join\('\|'\)/, 'kmene malých sídel sa spájajú raz, mimo slučky');
+  const prep = src.slice(src.indexOf('function prepositionBefore('), src.indexOf('const FROM_OR_TOWARD'));
+  assert.doesNotMatch(prep, /new RegExp\(/);
+});

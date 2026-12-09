@@ -282,9 +282,12 @@ function oblastForm(phrase) {
   if (root === 'карпатт') return e === 'я' ? 'nom' : (e === 'і' ? 'loc' : 'other');
   return ({ а: 'nom', и: 'gen', і: 'loc', у: 'acc', ою: 'ins' })[e] || 'other';
 }
+// Výraz sa zostaví raz (2026-12-10) — predtým pri každej zmienke znova; spolu s kópiami výrazov
+// v alertTargets to v CPU profile ostrého servera robilo 60 % bloku 4,3 s (plánovač Štúdia).
+const PREP_BEFORE_RE = new RegExp(`(?:^|[^${CYR}])(з|із|зі|від|до|на|у|в|по|через|повз)\\s+$`, 'iu');
 /** Predložka tesne pred zmienkou („з", „на", „до"…), malými písmenami, alebo ''. */
 function prepositionBefore(s, at) {
-  const m = new RegExp(`(?:^|[^${CYR}])(з|із|зі|від|до|на|у|в|по|через|повз)\\s+$`, 'iu').exec(s.slice(Math.max(0, at - 10), at));
+  const m = PREP_BEFORE_RE.exec(s.slice(Math.max(0, at - 10), at));
   return m ? m[1].toLowerCase() : '';
 }
 /** Odkiaľ/kam — takáto oblasť sídlo nekvalifikuje. */
@@ -404,12 +407,52 @@ const ALERT_PLACE_OBLASTS = Object.freeze([
  * bez regiónov (Krym, Donbas, moria). `kind` = 'oblast' | 'place'. Pure.
  * @returns {Array<{name:string, lat:number, lon:number, kind:'oblast'|'place'}>}
  */
+const globalStemRe = new WeakMap();
+/**
+ * Globálna kópia výrazu (hľadanie všetkých výskytov) — zostaví sa raz na výraz. Do 2026-12-10 ju
+ * alertTargets skladal pre každé sídlo pri každom texte (stovky zostavení výrazu s lookbehindom na text).
+ * Výraz je spoločný: volajúci si pred hľadaním nastaví lastIndex = 0.
+ */
+const globalOf = (re) => {
+  let g = globalStemRe.get(re);
+  if (!g) { g = new RegExp(re.source, 'gu'); globalStemRe.set(re, g); }
+  return g;
+};
+/** Menšie sídla oblasti ako jeden výraz (kmene sa spoja raz, nie pri každom texte). */
+const alertOblastRe = new Map();
+const alertPlaceRe = (oblast, stems) => {
+  let re = alertOblastRe.get(oblast);
+  if (!re) { re = stemRe(stems.join('|'), `alert:${oblast}`); alertOblastRe.set(oblast, re); }
+  return re;
+};
+/**
+ * Pamäť výsledkov pre predvolený gazetteer: plánovač Štúdia (každých 10 min) aj prehliadač (každé
+ * obnovenie udalostí) vyhodnocujú stále TIE ISTÉ hlásenia za posledné dva dni. Kľúč = text hlásenia.
+ */
+export const ALERT_TARGETS_CACHE_MAX = 4000;
+const alertTargetsCache = new Map();
 export function alertTargets(text, gazetteer = UKRAINE_GAZETTEER) {
   const s = String(text ?? '');
   if (!s) return [];
+  if (gazetteer !== UKRAINE_GAZETTEER) return computeAlertTargets(s, gazetteer);
+  let found = alertTargetsCache.get(s);
+  if (!found) {
+    found = computeAlertTargets(s, gazetteer);
+    if (alertTargetsCache.size >= ALERT_TARGETS_CACHE_MAX) {
+      // plná pamäť: zahodiť najstaršiu štvrtinu (Map drží poradie vloženia)
+      let drop = ALERT_TARGETS_CACHE_MAX / 4;
+      for (const key of alertTargetsCache.keys()) { alertTargetsCache.delete(key); drop -= 1; if (drop <= 0) break; }
+    }
+    alertTargetsCache.set(s, found);
+  }
+  // Vždy nové objekty — volajúci si výsledok smie upraviť bez vplyvu na ďalšie volania.
+  return found.map((target) => ({ ...target }));
+}
+function computeAlertTargets(s, gazetteer) {
   const hits = [];
   const scan = (name, lat, lon, re, kind) => {
-    const g = new RegExp(re.source, 'gu');
+    const g = globalOf(re);
+    g.lastIndex = 0;
     let m;
     while ((m = g.exec(s))) {
       const origin = ORIGIN_PREPS.has(prepositionBefore(s, m.index)) && !RELATIVE_FROM_RE.test(s.slice(Math.max(0, m.index - 30), m.index));
@@ -436,7 +479,7 @@ export function alertTargets(text, gazetteer = UKRAINE_GAZETTEER) {
   // Menšie sídla z tabuľky → rovno ich oblasť (poloha = ťažisko oblasti).
   for (const [oblast, stems] of ALERT_PLACE_OBLASTS) {
     const c = oblastCentre(oblast, gazetteer);
-    if (c) scan(oblast, c.lat, c.lon, stemRe(stems.join('|'), `alert:${oblast}`), 'oblast');
+    if (c) scan(oblast, c.lat, c.lon, alertPlaceRe(oblast, stems), 'oblast');
   }
   // Jedna oblasť raz (nadpis „Київщина:" aj „у напрямку Василькова"); sídlo, ktoré
   // kvalifikuje vzdialená oblasť, je menovec („Лиманка на Одещині" ≠ Lyman na Donbase)

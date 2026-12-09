@@ -41,6 +41,12 @@ const WEEKLY = { weekday: 6, hour: 9 };
 const REMOTE_MAX = { image: 12 * 1024 * 1024, video: 150 * 1024 * 1024 };
 
 const TICK_MS = 10 * 60_000;
+/**
+ * Prestávka medzi krokmi plánovača (2026-12-10): pustí event loop. Kroky čakajú väčšinou na už hotové dáta,
+ * takže celý beh išiel ako jedna reťaz mikroúloh — CPU profil ostrého servera: blok hlavného vlákna 4,3 s
+ * (vyhodnotenie hlásení, čítanie databázy, zmena frontu) bez jedinej obslúženej požiadavky medzi tým.
+ */
+const breathe = () => new Promise(resolve => setImmediate(resolve));
 const STALE_MS = 30 * 60_000;
 const MEDIA_TTL_MS = 2 * 3600_000;
 export const AUTO_PUBLISH_MIN_UNCHANGED = 10;
@@ -258,7 +264,8 @@ export function createStudio({ store, env = process.env, port = () => null, now 
     try { names = await fsp.readdir(mediaDir); } catch { return; }
     for (const name of names) {
       const match = /^([a-f0-9-]{36})(?:\.src\.mp4|\.mp4|\.hook\.jpg)$/.exec(name);
-      if (match && !store.studioGet(match[1])) await fsp.rm(path.join(mediaDir, name), { force: true });
+      // studioExists, nie studioGet: stačí vedieť, či návrh je — studioGet číta celý riadok aj s obrázkom.
+      if (match && !store.studioExists(match[1])) await fsp.rm(path.join(mediaDir, name), { force: true });
     }
   }
 
@@ -270,7 +277,8 @@ export function createStudio({ store, env = process.env, port = () => null, now 
     const s = settings();
     for (const [key, at] of mediaFailed) if (now() - at > MEDIA_RETRY_MS) mediaFailed.delete(key);
     const item = template.build(loaded.data, { now: now(), url: publicUrl, settings: s.ua, has: key => store.studioHasKey(key) || mediaFailed.has(key),
-      countToday: id_ => store.studioList(500).filter(d => d.template === id_ && localDayKey(d.createdAt) === localDayKey(now())).length });
+      // Deň má najviac 25 h → 36 h späť stačí; ľahký dotaz namiesto celého zoznamu návrhov (ten číta aj obrázky).
+      countToday: id_ => store.studioCreatedSince(id_, now() - 36 * 3600_000).filter(at => localDayKey(at) === localDayKey(now())).length });
     if (!item) return { created: false, reason: 'nothing_to_post' };
     if (store.studioHasKey(item.key)) return { created: false, reason: 'exists', key: item.key };
     if (item.media) return generateFromMedia(template, item, origin);
@@ -675,8 +683,10 @@ export function createStudio({ store, env = process.env, port = () => null, now 
     const out = [];
     try {
       await cleanupVideos().catch(error => log(`[studio] cleanup: ${error?.message || error}`));
+      await breathe();
       await publishDue().catch(error => log(`[studio] due: ${error?.message || error}`));
       await publishRetryDue().catch(error => log(`[studio] retry: ${error?.message || error}`));
+      await breathe();
       refreshInsights().catch(error => log(`[studio] insights: ${error?.message || error}`));
       if (weekSummaryDue()) runWeekSummary({ trigger: 'auto' }).catch(() => {});
       else if (frontWeekDue()) runFrontWeek({ trigger: 'auto' }).catch(() => {});
@@ -690,6 +700,7 @@ export function createStudio({ store, env = process.env, port = () => null, now 
         if (template.auto === 'daily' && localHour(now()) < DIGEST_HOUR) continue;
         if (template.auto === 'weekly' && (localWeekday(now()) !== WEEKLY.weekday || localHour(now()) < WEEKLY.hour)) continue;
         try {
+          await breathe(); // každá šablóna vo vlastnom kroku event loopu
           const result = await generate(template.id, 'auto');
           out.push({ template: template.id, ...result, draft: undefined, id: result.draft?.id });
           if (!result.created) continue;

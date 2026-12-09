@@ -664,3 +664,86 @@ test('Týždeň v OKU: nedeľa od 5:00 raz, návrh na schválenie s upozornením
   studio.setSettings({ weekSummary: { weekday: 1, hour: 5 } });
   assert.equal(studio.weekSummaryStatus().due, true, 'deň a hodina sa dajú zmeniť v admine');
 });
+
+// ---- 2026-12-10: CPU profil ostrého servera — beh plánovača bol jeden blok hlavného vlákna (4,3 s) ----
+
+test('plánovač púšťa event loop medzi šablónami, aj keď sú všetky dáta hneď po ruke', async t => {
+  const clock = { time: Date.UTC(2026, 9, 3, 9, 0) }; // 11:00 v Bratislave
+  const feeds = { '/api/earthquakes/usgs': { records: [quake({ time: clock.time - 60e3 })], fetchedAt: clock.time }, '/api/launches': { results: [] } };
+  const store = openAdminStore(':memory:');
+  t.after(() => store.close());
+  // Počítadlo kôl event loopu: ak plánovač nepustí vlákno, všetky zdroje sa načítajú v tom istom kole.
+  let turn = 0; let spinning = true;
+  const spin = () => { turn += 1; if (spinning) setImmediate(spin); };
+  const firstLoad = new Map();
+  const base = fakeFeeds(feeds);
+  const studio = createStudio({ store, env: { AUTH_ORIGINS: 'https://okolive.sk' }, port: () => 1, now: () => clock.time, timers: false,
+    fetchJson: async (port, path) => { const key = path.split('?')[0]; if (!firstLoad.has(key)) firstLoad.set(key, turn); return base(port, path); },
+    renderCard: async card => Buffer.from(`jpeg:${card.kind}`), publisher: fakePublisher([]), log: () => {} });
+  setImmediate(spin);
+  const out = await studio.tick();
+  spinning = false;
+  assert.ok(out.results.some(r => r.template === 'quake' && r.created), 'beh urobil svoju prácu');
+  assert.ok(firstLoad.has('/api/earthquakes/usgs') && firstLoad.has('/api/launches'));
+  assert.notEqual(firstLoad.get('/api/earthquakes/usgs'), firstLoad.get('/api/launches'), 'zemetrasenia a štarty v rôznych kolách event loopu');
+  assert.ok(new Set(firstLoad.values()).size >= 3, `zdroje načítané v ${new Set(firstLoad.values()).size} rôznych kolách`);
+  assert.ok(turn >= out.results.length, `počas behu prebehlo ${turn} kôl event loopu na ${out.results.length} šablón`);
+});
+
+test('úložisko: ľahké dotazy plánovača — existencia návrhu a časy vzniku šablóny', t => {
+  const store = openAdminStore(':memory:');
+  t.after(() => store.close());
+  const add = (id, template, at) => store.studioInsert({ id, template, eventKey: `k:${id}`, origin: 'auto', title: 't', text: 'x', card: {},
+    image: Buffer.alloc(200_000, 7), createdAt: at });
+  add('a', 'ua-media', 1000); add('b', 'ua-media', 2000); add('c', 'quake', 2500); add('d', 'ua-media', 3000);
+  assert.equal(store.studioExists('a'), true);
+  assert.equal(store.studioExists('nie'), false);
+  assert.deepEqual(store.studioCreatedSince('ua-media', 2000), [2000, 3000], 'od času vrátane, len daná šablóna');
+  assert.deepEqual(store.studioCreatedSince('quake', 0), [2500]);
+  assert.deepEqual(store.studioCreatedSince('iná', 0), []);
+  assert.deepEqual(store.studioCreatedSince('ua-media', 3001), []);
+});
+
+test('denný strop záberov z Ukrajiny počíta dnešné návrhy šablóny (miestny deň), včerajšie nie', async t => {
+  const now = Date.UTC(2026, 9, 4, 7, 30); // 9:30 v Bratislave (letný čas, UTC+2)
+  const day = at => new Date(at).toISOString().slice(0, 10);
+  const item = { id: 'tg:dsns_telegram/21', provider: 'telegram', kind: 'photo', publishedAt: now - 3600e3, url: 'https://t.me/dsns_telegram/21',
+    photos: ['https://cdn4.telesco.pe/file/21a.jpg'], text: 'Наслідки ракетного удару по Харкову' };
+  const feeds = { [`/api/ukraine/events?from=${day(now - 86400e3)}&to=${day(now)}`]: { media: [item] } };
+  const make = (times) => {
+    const store = openAdminStore(':memory:');
+    t.after(() => store.close());
+    const fetched = [];
+    const studio = createStudio({ store, env: { AUTH_ORIGINS: 'https://okolive.sk' }, port: () => 1, now: () => now, timers: false, fetchJson: fakeFeeds(feeds),
+      renderCard: async () => Buffer.from('jpeg'), renderPhotoCard: async () => Buffer.from('jpeg'), fetchMedia: async url => { fetched.push(url); return Buffer.from('foto'); },
+      publisher: fakePublisher([]), log: () => {} });
+    times.forEach((at, i) => store.studioInsert({ id: `00000000-0000-0000-0000-0000000000${String(i).padStart(2, '0')}`, template: 'ua-media',
+      eventKey: `ua-media:x${i}`, origin: 'auto', title: 't', text: 'x', card: {}, image: Buffer.from('j'), createdAt: at }));
+    // návrh inej šablóny z dneška sa do stropu nepočíta
+    store.studioInsert({ id: '00000000-0000-0000-0000-0000000000ff', template: 'quake', eventKey: 'quake:dnes', origin: 'auto', title: 't', text: 'x', card: {},
+      image: Buffer.from('j'), createdAt: now - 1000 });
+    return { studio, fetched };
+  };
+  const localMidnight = Date.UTC(2026, 9, 3, 22, 0); // 00:00 4. 10. v Bratislave
+  // 6 dnešných (jeden minútu po miestnej polnoci) → strop, nič sa nesťahuje
+  const full = make([now - 60e3, now - 120e3, now - 180e3, now - 240e3, now - 300e3, localMidnight + 60e3]);
+  assert.deepEqual(await full.studio.generate('ua-media'), { created: false, reason: 'nothing_to_post' });
+  assert.equal(full.fetched.length, 0);
+  // 5 dnešných + 6 včerajších (aj minútu pred miestnou polnocou) → pod stropom, návrh vznikne
+  const under = make([now - 60e3, now - 120e3, now - 180e3, now - 240e3, now - 300e3, localMidnight - 60e3, ...Array.from({ length: 5 }, (_, i) => localMidnight - (i + 2) * 3600e3)]);
+  const made = await under.studio.generate('ua-media');
+  assert.equal(made.created, true, JSON.stringify(made).slice(0, 200));
+  assert.equal(made.draft.eventKey, 'ua-media:tg:dsns_telegram/21');
+  assert.deepEqual(under.fetched, ['https://cdn4.telesco.pe/file/21a.jpg']);
+});
+
+test('upratovanie videí sa na návrh pýta ľahkým dotazom (bez čítania riadka s obrázkom)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('./index.js', import.meta.url), 'utf8');
+  const cleanup = src.slice(src.indexOf('async function cleanupVideos()'), src.indexOf('async function generate('));
+  assert.match(cleanup, /!store\.studioExists\(match\[1\]\)/);
+  assert.doesNotMatch(cleanup, /studioGet\(/);
+  const generate = src.slice(src.indexOf('async function generate('), src.indexOf('async function generateFromMedia('));
+  assert.match(generate, /countToday: id_ => store\.studioCreatedSince\(/);
+  assert.doesNotMatch(generate, /studioList\(/, 'počet dnešných návrhov nečíta celý zoznam s obrázkami');
+});
