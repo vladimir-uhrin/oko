@@ -8,7 +8,7 @@
 // (Cesium obdĺžnik), riadok 0 = sever. Vietor: R = u, G = v, B = rýchlosť;
 // skalárne polia: R = G = B = kvantizovaná hodnota po field.convert.
 
-import { METEO_FIELDS, WIND_COMPONENT_RANGE, WIND_SPEED_RANGE, isWindField, quantize } from './meteoField.js';
+import { METEO_FIELDS, WIND_COMPONENT_RANGE, WIND_SPEED_RANGE, isWindField } from './meteoField.js';
 import { gridOf } from './netcdf3.js';
 
 /**
@@ -52,32 +52,53 @@ export function rasterizeMeteoField(fieldId, nc) {
   // Rozsahy kvantizácie sú vlastnosťou POĽA (hladiny), nie modulu.
   const compRange = field.componentRange || WIND_COMPONENT_RANGE;
   const speedRange = field.decode || WIND_SPEED_RANGE;
+  // Rodina poľa sa zisťuje RAZ, nie pre každý bod siete (2026-12-10): `isWindField` v slučke bežal
+  // 1 038 240-krát na dlaždicu GFS 0,25° a CPU profil ostrého servera mu pripísal 58 % bloku vlákna
+  // 2,4 s (skalárne pole ~1,5 s, vietor ~0,8 s v čistom procese; po vytiahnutí desiatky ms).
+  const wind = isWindField(fieldId);
+  // Všetko, čo sa v slučke nemení, je vytiahnuté pred ňu (polia hodnôt, rozsahy, prevod jednotiek).
+  const first = grids[0].values;
+  const second = wind ? grids[1].values : null;
+  const compLo = compRange[0];
+  const compSpan = compRange[1] - compRange[0];
+  const speedLo = speedRange[0];
+  const speedSpan = speedRange[1] - speedRange[0];
+  const scale = wind ? 1 : field.convert.scale;
+  const offset = wind ? 0 : field.convert.offset;
   for (let r = 0; r < rows; r += 1) {
     const srcRow = northUp ? r : rows - 1 - r;
     for (let c = 0; c < cols; c += 1) {
       const srcCol = (c + shift) % cols;
       const i = srcRow * cols + srcCol;
       const o = (r * cols + c) * 4;
-      if (isWindField(fieldId)) {
+      if (wind) {
         // Vetví sa podľa RODINY vetra, nie podľa jediného id: výškové hladiny
         // (wind850…wind250) sú tiež dvojzložkové a s fieldId === 'wind' by
         // spadli do skalárnej vetvy a spracovali len u ako skalár.
         // Rozsahy sú NA HLADINU — na 250 hPa presahuje aj |u| hodnotu 60,
         // takže pevné ±60 by jadro tryskového prúdenia orezalo.
-        const u = grids[0].values[i];
-        const v = grids[1].values[i];
-        out[o] = quantize(u, compRange);
-        out[o + 1] = quantize(v, compRange);
-        out[o + 2] = quantize(Math.hypot(u, v), speedRange);
+        const u = first[i];
+        const v = second[i];
+        out[o] = quantizeSpan(u, compLo, compSpan);
+        out[o + 1] = quantizeSpan(v, compLo, compSpan);
+        // Odmocnina zo súčtu štvorcov namiesto funkcie hypot: vo V8 je niekoľkonásobne rýchlejšia; rozdiel je hlboko pod krokom bajtu.
+        out[o + 2] = quantizeSpan(Math.sqrt(u * u + v * v), speedLo, speedSpan);
       } else {
         // Skalárne pole: prevod jednotiek podľa field.convert (K → °C, Pa → hPa,
         // kg/m²/s → mm/h) a kvantizácia do field.decode; R = G = B.
-        const value = grids[0].values[i] * field.convert.scale + field.convert.offset;
-        const q = quantize(value, field.decode);
+        const q = quantizeSpan(first[i] * scale + offset, speedLo, speedSpan);
         out[o] = q; out[o + 1] = q; out[o + 2] = q;
       }
       out[o + 3] = 255;
     }
   }
   return { data: out, width: cols, height: rows };
+}
+
+/** Ten istý vzorec ako `quantize` z meteoField.js, len s rozsahom rozloženým vopred (bez rozkladu poľa na každý bod). */
+function quantizeSpan(value, lo, span) {
+  if (!Number.isFinite(value)) return 0;
+  const q = Math.round(((value - lo) / span) * 255);
+  if (q < 0) return 0;
+  return q > 255 ? 255 : q;
 }

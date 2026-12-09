@@ -7,10 +7,14 @@
 //
 // Tento plugin preto na značku `.gev-cache/profile-runtime-<port>` (obsah = počet hodín, predvolene 6,
 // najviac 24; port oddeľuje oko-api 4175 od dev servera 4173, ktoré zdieľajú .gev-cache) nahráva CPU
-// profil v oknách po 15 min. Pri každom bloku vlákna ≥ 2 s zapíše do logu súhrn: čo vtedy bežalo
-// (vlastný čas) a ktorá funkcia nášho kódu to volala. Okno s blokom uloží aj celé do
-// `.gev-cache/logs/runtime-<čas>.cpuprofile` (najviac 16 súborov za beh). Bez značky len raz za 30 s
+// profil. Pri každom bloku vlákna ≥ 2 s zapíše do logu súhrn: čo vtedy bežalo (vlastný čas) a ktorá
+// funkcia nášho kódu to volala. Okno s blokom uloží aj celé do `.gev-cache/logs/runtime-<čas>.cpuprofile`
+// (najviac 16 súborov za beh). Značka s obsahom `stop` beh ukončí. Bez značky len raz za 30 s
 // skontroluje, či značka existuje.
+//
+// Okno profilu sa vymieňa (stop → súhrn → štart) LEN PO BLOKU, najskôr 30 s po ňom a najviac raz za
+// 15 min; bez bloku až po 2 h. Dôvod (ostrý server 2026-12-10): štart profilera prechádza haldu ~1 GB
+// a sám zdrží vlákno 2–4 s — pevné okná po 15 min pridávali serveru práve také zamrznutie, aké hľadáme.
 //
 // Kód konfigurácie Vite beží zo zväzku (node_modules/.vite-temp/vite.config.js.timestamp-….mjs), ktorý
 // Vite po načítaní zmaže — riadky v profile by nič nehovorili. Pri prvom zápise si preto zväzok vypýta
@@ -22,12 +26,17 @@ import path from 'node:path';
 export const RUNTIME_PROFILE_FLAG_PREFIX = '.gev-cache/profile-runtime';
 export const RUNTIME_PROFILE_DIR = '.gev-cache/logs';
 export const RUNTIME_PROFILE_POLL_MS = 30_000;
-export const RUNTIME_PROFILE_WINDOW_MS = 15 * 60_000;
+/** Najdlhšie okno: po tomto čase sa profil vymení aj bez bloku (strop pamäte na vzorky). */
+export const RUNTIME_PROFILE_WINDOW_MS = 2 * 3600_000;
+/** Najkratší odstup výmen okna — každá výmena zdrží vlákno ostrého servera 2–4 s. */
+export const RUNTIME_PROFILE_MIN_WINDOW_MS = 15 * 60_000;
+/** Po bloku sa s výmenou okna počká, aby sa do toho istého okna zmestil celý zhluk blokov. */
+export const RUNTIME_PROFILE_SETTLE_MS = 30_000;
 export const RUNTIME_PROFILE_TICK_MS = 500;
 export const RUNTIME_PROFILE_BLOCK_MS = 2_000;
 export const RUNTIME_PROFILE_MAX_FILES = 16;
-/** Vzorka každých 5 ms — na bloky v sekundách stačí a záťaž je menšia ako pri predvolenej 1 ms. */
-export const RUNTIME_PROFILE_SAMPLING_US = 5_000;
+/** Vzorka každých 10 ms — na bloky v sekundách stačí; okno 2 h = 720 000 vzoriek. */
+export const RUNTIME_PROFILE_SAMPLING_US = 10_000;
 export const RUNTIME_PROFILE_DEFAULT_HOURS = 6;
 export const RUNTIME_PROFILE_MAX_HOURS = 24;
 const MAX_BLOCKS_PER_WINDOW = 200;
@@ -35,6 +44,11 @@ const MAX_BLOCKS_PER_WINDOW = 200;
 /** Cesta k značke pre server na danom porte. */
 export function runtimeProfileFlagPath(root, port) {
   return path.join(root, `${RUNTIME_PROFILE_FLAG_PREFIX}-${port}`);
+}
+
+/** Žiada značka ukončenie behu? (pure) */
+export function isRuntimeProfileStop(text) {
+  return /^\s*stop\b/i.test(String(text ?? ''));
 }
 
 /** Počet hodín zo značky (pure): prvé číslo v texte, inak predvolené; orezané na 0,25–24 h. */
@@ -237,6 +251,8 @@ export function runtimeProfilePlugin({
   createProfiler = createInspectorProfiler,
   pollMs = RUNTIME_PROFILE_POLL_MS,
   windowMs = RUNTIME_PROFILE_WINDOW_MS,
+  minWindowMs = RUNTIME_PROFILE_MIN_WINDOW_MS,
+  settleMs = RUNTIME_PROFILE_SETTLE_MS,
   tickMs = RUNTIME_PROFILE_TICK_MS,
   blockMs = RUNTIME_PROFILE_BLOCK_MS,
   maxFiles = RUNTIME_PROFILE_MAX_FILES,
@@ -276,6 +292,22 @@ export function runtimeProfilePlugin({
         }
         const fromUs = ownMs > 0 ? Math.max(from, r.opEndUs) : from;
         if (r.blocks.length < MAX_BLOCKS_PER_WINDOW) r.blocks.push({ fromUs, toUs: now, lagMs: realMs, at: clock() });
+        planSwap(r);
+      };
+
+      const fireEnd = (r) => {
+        endWindow(r).catch((error) => {
+          log(`[runtime-profile] okno zlyhalo: ${error?.message || error}`);
+          finish(r, 'chyba').catch(() => {});
+        });
+      };
+
+      // Výmena okna po bloku: počkať na doznenie zhluku a dodržať najkratší odstup výmen.
+      const planSwap = (r) => {
+        if (r.swapTimer || r.swapping || r.done) return;
+        const ageMs = (hrUs() - r.windowAfterUs) / 1000;
+        r.swapTimer = setTimeoutFn(() => fireEnd(r), Math.max(settleMs, minWindowMs - ageMs));
+        r.swapTimer?.unref?.();
       };
 
       const finish = async (r, reason) => {
@@ -283,6 +315,7 @@ export function runtimeProfilePlugin({
         r.done = true;
         clearIntervalFn(r.tick);
         clearTimeoutFn(r.windowTimer);
+        clearTimeoutFn(r.swapTimer);
         if (r.recording) {
           try { await r.profiler.stop(); } catch { /* zahodiť */ }
           r.recording = false;
@@ -305,12 +338,7 @@ export function runtimeProfilePlugin({
         const costMs = (after - before) / 1000;
         r.maxStartMs = Math.max(r.maxStartMs, costMs);
         if (r.windows === 1 || costMs >= 1000) log(`[runtime-profile] okno ${r.windows}: štart profilera ${Math.round(costMs)} ms`);
-        r.windowTimer = setTimeoutFn(() => {
-          endWindow(r).catch((error) => {
-            log(`[runtime-profile] okno zlyhalo: ${error?.message || error}`);
-            finish(r, 'chyba').catch(() => {});
-          });
-        }, windowMs);
+        r.windowTimer = setTimeoutFn(() => fireEnd(r), windowMs);
         r.windowTimer?.unref?.();
       };
 
@@ -335,8 +363,21 @@ export function runtimeProfilePlugin({
       };
 
       const endWindow = async (r) => {
-        if (r.done) return;
+        if (r.done || r.swapping) return;
+        r.swapping = true;
+        try {
+          await swapWindow(r);
+        } finally {
+          r.swapping = false;
+        }
+      };
+
+      const swapWindow = async (r) => {
         sampleLag(r); // blok, ktorý práve skončil, ešte patrí do tohto okna
+        clearTimeoutFn(r.windowTimer);
+        clearTimeoutFn(r.swapTimer);
+        r.windowTimer = null;
+        r.swapTimer = null;
         const blocks = r.blocks.splice(0);
         // Od teraz do konca štartu ďalšieho okna je zdržanie vlákna dielom profilera (sampleLag ho odpočíta).
         r.opStartUs = hrUs();
@@ -381,19 +422,26 @@ export function runtimeProfilePlugin({
           done: false,
           tick: null,
           windowTimer: null,
+          swapTimer: null,
+          swapping: false,
+          windowAfterUs: 0,
           bundleScriptId: null,
           moduleIndex: null,
         };
         run = r;
-        log(`[runtime-profile] nahrávam CPU profil ${hours} h v oknách po ${Math.round(windowMs / 60000)} min (port ${port}); blok ≥ ${blockMs} ms → súhrn do logu, okno do ${RUNTIME_PROFILE_DIR}`);
+        log(`[runtime-profile] nahrávam CPU profil ${hours} h (port ${port}); blok ≥ ${blockMs} ms → súhrn do logu a okno do ${RUNTIME_PROFILE_DIR}; výmena okna len po bloku, inak po ${Math.round(windowMs / 60000)} min`);
         await startWindow(r);
         r.prevUs = hrUs();
-        r.tick = setIntervalFn(() => sampleLag(r), tickMs);
+        r.tick = setIntervalFn(() => {
+          sampleLag(r);
+          // Koniec behu: posledné okno ešte zhrnúť a zavrieť (okná sa inak menia len po bloku).
+          if (!r.swapping && !r.done && hrUs() >= r.untilUs) fireEnd(r);
+        }, tickMs);
         r.tick?.unref?.();
       };
 
       const check = async () => {
-        if (run || closed || checking) return;
+        if (closed || checking) return;
         const port = portOf();
         if (!port) return;
         checking = true;
@@ -403,7 +451,18 @@ export function runtimeProfilePlugin({
           try { text = await fsApi.readFile(flag, 'utf8'); } catch { return; }
           // Bez zmazania značky sa nespúšťa — inak by sa profil spúšťal dookola.
           try { await fsApi.unlink(flag); } catch { return; }
-          await begin(parseRuntimeProfileHours(text), port);
+          if (isRuntimeProfileStop(text)) {
+            if (run) await finish(run, 'na pokyn');
+            return;
+          }
+          const hours = parseRuntimeProfileHours(text);
+          if (run) {
+            // Beh už ide — nová značka mu len posunie koniec.
+            run.untilUs = hrUs() + hours * 3600e6;
+            log(`[runtime-profile] beh predĺžený na ${hours} h odteraz`);
+            return;
+          }
+          await begin(hours, port);
         } catch (error) {
           log(`[runtime-profile] nespustený: ${error?.message || error}`);
           if (run) await finish(run, 'chyba').catch(() => {});

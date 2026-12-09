@@ -128,3 +128,58 @@ test('neznáme pole a neznáma premenná: výnimka, nie tichá nula', () => {
   assert.throws(() => rasterizeMeteoField('neexistuje', nc), /neznáme pole/);
   assert.throws(() => rasterizeMeteoField('temp', nc), /neexistuje/);
 });
+
+// 2026-12-10: CPU profil ostrého servera pripísal 58 % bloku hlavného vlákna (2,4 s) volaniu isWindField
+// v slučke nad bodmi siete (1 038 240-krát na dlaždicu GFS 0,25°). Rodina poľa aj rozsahy sa preto
+// zisťujú raz pred slučkou; výstup musí ostať rovnaký ako pri pôvodnom vzorci bod po bode.
+test('zrýchlená slučka dáva rovnaký raster ako vzorec bod po bode (vietor, výšková hladina aj skalár)', async () => {
+  const { METEO_FIELDS, quantize, isWindField } = await import('./meteoField.js');
+  const rows = 37;
+  const cols = 72;
+  const lats = Array.from({ length: rows }, (_, i) => 90 - i * 5);
+  const lons = Array.from({ length: cols }, (_, i) => -180 + i * 5);
+  let seed = 20261210;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  for (const fieldId of ['wind', 'wind250', 'temp', 'gust']) {
+    const field = METEO_FIELDS[fieldId];
+    const vars = {};
+    for (const name of field.vars) {
+      vars[name] = Array.from({ length: rows * cols }, (_, i) => {
+        if (i === 5) return NaN; // chýbajúca hodnota → 0
+        if (i === 6) return 1e9; // mimo rozsahu → orezanie na 255
+        if (i === 7) return -1e9;
+        return isWindField(fieldId) ? (rnd() - 0.5) * 260 : 180 + rnd() * 160;
+      });
+    }
+    const nc = mockNc({ lats, lons, vars });
+    const { data, width, height } = rasterizeMeteoField(fieldId, nc);
+    assert.equal(width, cols);
+    assert.equal(height, rows);
+    const a = nc.vars[field.vars[0]].data;
+    const b = field.vars[1] ? nc.vars[field.vars[1]].data : null;
+    for (let i = 0; i < rows * cols; i += 1) {
+      const o = i * 4;
+      if (isWindField(fieldId)) {
+        const comp = field.componentRange || WIND_COMPONENT_RANGE;
+        assert.equal(data[o], quantize(a[i], comp), `${fieldId} u bod ${i}`);
+        assert.equal(data[o + 1], quantize(b[i], comp), `${fieldId} v bod ${i}`);
+        assert.ok(Math.abs(data[o + 2] - quantize(Math.hypot(a[i], b[i]), field.decode || WIND_SPEED_RANGE)) <= 1, `${fieldId} rýchlosť bod ${i}`);
+      } else {
+        const q = quantize(a[i] * field.convert.scale + field.convert.offset, field.decode);
+        assert.deepEqual([data[o], data[o + 1], data[o + 2]], [q, q, q], `${fieldId} bod ${i}`);
+      }
+      assert.equal(data[o + 3], 255);
+    }
+  }
+});
+
+test('v slučke nad bodmi siete sa rodina poľa nezisťuje (isWindField len pred slučkou)', async () => {
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(new URL('./meteoRasterize.js', import.meta.url), 'utf8');
+  const from = src.indexOf('for (let r = 0; r < rows; r += 1)');
+  const to = src.indexOf('return { data: out');
+  assert.ok(from > 0 && to > from);
+  const loop = src.slice(from, to);
+  assert.doesNotMatch(loop, /isWindField\(|METEO_FIELDS|\.some\(|Math\.hypot/);
+  assert.match(src.slice(0, from), /const wind = isWindField\(fieldId\);/);
+});

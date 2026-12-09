@@ -135,7 +135,7 @@ import { POWER_MARKET_ZONES, POWER_MIX_COUNTRY, buildPowerMarketPayload, energyC
 import { agsiPlan, alsiPlan, buildGiePayload } from './src/data/gasStorage.js';
 import { buildImportsPayload, eurostatImportsUrl } from './src/data/gasImports.js';
 import { buildLngFleetIndex, buildLngFleetPayload } from './src/data/lngFleet.js';
-import { readAisStateFile, restoreAisState, serializeAisState, writeAisStateFile } from './src/data/aisStatePersist.js';
+import { aisStateSections, readAisStateFile, restoreAisState, writeAisStateFile } from './src/data/aisStatePersist.js';
 import { createShipServer } from './src/data/shipServer/index.js';
 import { planespottersProxy } from './src/data/planespottersProxy.js';
 import { AIS_RETAIN_MS, aisFixTime, aisMeasuredTime, acceptsAisFix, isAisPositionMessage, parseAisBounds, selectAisCoverage } from './src/data/aisCoverage.js';
@@ -1754,6 +1754,7 @@ const AIS_STATE_SAVE_MS = 3 * 60_000;
 const aisStatePersistEnabled = () => String(process.env.AIS_STATE_PERSIST || '').toLowerCase() !== 'off';
 let _aisStateRestored = false;
 let _aisStateSaveTimer = null;
+let _aisStateSaving = false;
 // Lodná časť servera (2026-10-11, src/data/shipServer/): história lodí na disku + DMA, zdroje navyše
 // (OpenSeaFeed, Open Waters, oceán), zdravie zdrojov a trasy /contact, /health, /history. Lenivo —
 // úložisko AISStream (_aisStreamVessels, _aisStreamTracks) je deklarované nižšie.
@@ -11024,8 +11025,14 @@ function ensureAisStatePersistence() {
     if (snapshot) console.log(`[AISStream] stav obnovený z disku: ${restored.vessels.length} polôh, ${restored.statics.length} statických, ${restored.tracks.length} stôp`);
   }).catch((error) => console.warn('[AISStream] obnova stavu zlyhala:', error?.message || error));
   _aisStateSaveTimer = setInterval(() => {
-    const snapshot = serializeAisState({ vessels: _aisStreamVessels, statics: _aisStreamStatic, tracks: _aisStreamTracks });
-    writeAisStateFile(AIS_STATE_FILE, snapshot).catch((error) => console.warn('[AISStream] zápis stavu zlyhal:', error?.message || error));
+    // 2026-12-10: snímka sa neskladá naraz (serializeAisState + 70 MB reťazec blokovali vlákno ~3 s
+    // každé 3 minúty — CPU profil ostrého servera), ale lenivo po časových kúskoch rovno do gzipu.
+    // Zápis tak trvá dlhšie; kým beží, ďalší sa nezačne.
+    if (_aisStateSaving) return;
+    _aisStateSaving = true;
+    writeAisStateFile(AIS_STATE_FILE, aisStateSections({ vessels: _aisStreamVessels, statics: _aisStreamStatic, tracks: _aisStreamTracks }))
+      .catch((error) => console.warn('[AISStream] zápis stavu zlyhal:', error?.message || error))
+      .finally(() => { _aisStateSaving = false; });
   }, AIS_STATE_SAVE_MS);
   _aisStateSaveTimer.unref?.();
   // História lodí, DMA a zdroje navyše (len v službe) — shipServer.

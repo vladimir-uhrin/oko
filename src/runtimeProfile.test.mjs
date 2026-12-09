@@ -9,6 +9,7 @@ import {
   formatBlockSummary,
   frameLabel,
   isOwnCodeFrame,
+  isRuntimeProfileStop,
   moduleAtLine,
   parseRuntimeProfileHours,
   profileClockOffsetUs,
@@ -36,6 +37,11 @@ test('hodiny zo značky: predvolene 6, desatinná čiarka, strop 24 h, spodok 15
   assert.equal(parseRuntimeProfileHours('100'), 24);
   assert.equal(parseRuntimeProfileHours('0.1'), 0.25);
   assert.equal(parseRuntimeProfileHours('0'), 6);
+  assert.equal(isRuntimeProfileStop('stop\n'), true);
+  assert.equal(isRuntimeProfileStop(' STOP teraz'), true);
+  assert.equal(isRuntimeProfileStop('12'), false);
+  assert.equal(isRuntimeProfileStop(''), false);
+  assert.equal(isRuntimeProfileStop('nestopuj'), false);
 });
 
 test('značka je pre konkrétny port a súbor nesie čas', () => {
@@ -155,7 +161,15 @@ function harness({ port = 4175, startCosts = [] } = {}) {
     advance: (ms) => { hr += ms * 1000; },
     poll: async () => { intervals[0].fn(); await flush(); },
     tick: () => { const t = intervals.filter((h) => h.on && h.ms === 500).at(-1); t.fn(); },
-    endWindow: async () => { const t = timeouts.filter((h) => h.on).at(-1); t.on = false; t.fn(); await flush(); },
+    // Časovače okna: 'max' = strop 2 h (výmena aj bez bloku), 'swap' = výmena naplánovaná po bloku.
+    pending: (kind) => timeouts.filter((h) => h.on && (kind === 'max' ? h.ms === 7_200_000 : h.ms !== 7_200_000)),
+    endWindow: async (kind = 'max') => {
+      const t = timeouts.filter((h) => h.on && (kind === 'max' ? h.ms === 7_200_000 : h.ms !== 7_200_000)).at(-1);
+      assert.ok(t, `časovač ${kind} existuje`);
+      t.on = false;
+      t.fn();
+      await flush();
+    },
     close: async () => { closeHandler?.(); await flush(); },
   };
 }
@@ -168,7 +182,7 @@ test('bez značky nič nenahráva; značka iného portu sa ignoruje', async () =
   assert.equal(h.files.size, 1, 'cudzia značka ostáva pre svoj server');
 });
 
-test('so značkou: zmaže ju, nahráva po oknách, blok zhrnie do logu a okno uloží', async () => {
+test('so značkou: zmaže ju, nahráva, okno vymení až po bloku, blok zhrnie do logu a okno uloží', async () => {
   const h = harness();
   const flag = path.join('R', '.gev-cache/profile-runtime-4175');
   h.files.set(flag, '1');
@@ -180,9 +194,20 @@ test('so značkou: zmaže ju, nahráva po oknách, blok zhrnie do logu a okno ul
   // Blok 3 s: hodiny profilu = process.hrtime; profil začína v čase 0 → úsek ležia vo vzorkách 1–2 s.
   h.advance(500);
   h.tick(); // bez bloku
+  assert.equal(h.pending('swap').length, 0, 'bez bloku sa výmena okna neplánuje');
   h.advance(3500);
   h.tick(); // blok 3000 ms
-  await h.endWindow();
+  // Okno má 4 s → výmena až po najkratšom odstupe 15 min (štart profilera zdrží ostrý server 2–4 s).
+  assert.deepEqual(h.pending('swap').map((t) => t.ms), [900_000 - 4000]);
+  h.advance(500);
+  h.tick();
+  h.advance(3100);
+  h.tick(); // druhý blok zhluku (2 600 ms) výmenu neposúva ani nezdvojuje
+  assert.equal(h.pending('swap').length, 1);
+  await h.endWindow('swap');
+  assert.equal(h.pending('swap').length, 0);
+  assert.equal(h.pending('max').length, 1, 'starý strop okna je zrušený, nové okno má vlastný');
+  assert.equal(h.logs.filter((l) => /\] blok \d+ ms o /.test(l)).length, 2, 'oba bloky zhluku sú v jednom okne');
   const summary = h.logs.find((l) => l.startsWith('[runtime-profile] blok 3000 ms'));
   assert.ok(summary, h.logs.join('\n'));
   assert.equal(h.calls.source, 1, 'zväzok konfigurácie sa vypýta raz');
@@ -191,36 +216,73 @@ test('so značkou: zmaže ju, nahráva po oknách, blok zhrnie do logu a okno ul
   assert.ok([...h.files.keys()].some((k) => k.endsWith('.config-bundle.mjs')));
   assert.equal(h.calls.start, 2, 'pokračuje ďalším oknom');
 
-  // Okno bez bloku sa neukladá.
+  // Okno bez bloku sa po strope 2 h vymení, ale neukladá.
   h.files.clear();
   h.advance(500);
   h.tick();
-  await h.endWindow();
+  await h.endWindow('max');
   assert.equal([...h.files.keys()].filter((k) => k.endsWith('.cpuprofile')).length, 0);
+  assert.equal(h.calls.start, 3);
 
-  // Po uplynutí času beh skončí a profiler sa odpojí.
+  // Po uplynutí času si koniec všimne tik: posledné okno zavrie a profiler odpojí.
+  h.advance(500);
+  h.tick();
   h.advance(3600 * 1000);
-  await h.endWindow();
+  h.tick();
+  await h.flush();
   assert.equal(h.calls.close, 1);
   assert.ok(h.logs.some((l) => l.includes('koniec (uplynul čas)')));
+  assert.equal(h.pending('max').length + h.pending('swap').length, 0, 'žiadny časovač okna nezostal');
+});
+
+test('blok v okne staršom ako 15 min: výmena už po 30 s doznenia', async () => {
+  const h = harness();
+  h.files.set(path.join('R', '.gev-cache/profile-runtime-4175'), '6');
+  await h.poll();
+  for (let i = 0; i < 4; i += 1) { h.advance(500); h.tick(); }
+  h.advance(20 * 60_000); // v teste prejde čas naraz — tento tik je sám „blokom"
+  h.tick();
+  assert.deepEqual(h.pending('swap').map((t) => t.ms), [30_000]);
 });
 
 test('zdržanie pri výmene okna profilera sa od bloku odpočíta', async () => {
   const h = harness({ startCosts: [0, 2600, 2600] });
   h.files.set(path.join('R', '.gev-cache/profile-runtime-4175'), '2');
   await h.poll();
-  await h.endWindow(); // stop + štart ďalšieho okna trvá 2,6 s
+  await h.endWindow('max'); // stop + štart ďalšieho okna trvá 2,6 s
   h.advance(100);
   h.tick(); // 2 200 ms nad plán, z toho 2 600 ms profiler → nie je blok servera
   assert.ok(h.logs.some((l) => l.includes('spôsobila výmena okna profilera (2600 ms)')), h.logs.join('\n'));
-  await h.endWindow();
+  assert.equal(h.pending('swap').length, 0, 'vlastné zdržanie výmenu okna nespúšťa');
+  await h.endWindow('max');
   assert.equal(h.logs.filter((l) => /\] blok \d+ ms o /.test(l)).length, 0);
 
   // Výmena okna 2,6 s a hneď po nej skutočný blok 3 s v tom istom úseku → blok 2 500 ms (bez profilera).
   h.advance(3000);
   h.tick();
-  await h.endWindow();
+  await h.endWindow('swap');
   assert.ok(h.logs.some((l) => l.startsWith('[runtime-profile] blok 2500 ms o')), h.logs.join('\n'));
+});
+
+test('značka stop beh ukončí; nová značka počas behu ho len predĺži', async () => {
+  const h = harness();
+  const flag = path.join('R', '.gev-cache/profile-runtime-4175');
+  h.files.set(flag, '1');
+  await h.poll();
+  h.files.set(flag, '3');
+  await h.poll();
+  assert.equal(h.calls.start, 1, 'druhý beh sa nezačal');
+  assert.ok(h.logs.some((l) => l.includes('beh predĺžený na 3 h')));
+  h.files.set(flag, 'stop');
+  await h.poll();
+  assert.equal(h.files.has(flag), false);
+  assert.equal(h.calls.close, 1);
+  assert.ok(h.logs.some((l) => l.includes('koniec (na pokyn)')));
+  // značka stop bez bežiaceho behu sa len zmaže
+  h.files.set(flag, 'stop');
+  await h.poll();
+  assert.equal(h.files.has(flag), false);
+  assert.equal(h.calls.start, 1);
 });
 
 test('zatvorenie servera beh ukončí', async () => {

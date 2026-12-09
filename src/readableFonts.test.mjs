@@ -30,6 +30,19 @@ test('čipy vrstiev, prepínače panelov, zdroj mapy a panel Ukrajiny majú najm
   }
 });
 
+// 2026-12-09: kontrola naostro po vydaní (nový návštevník bez uloženej voľby) našla 8–9,5 px v lište súhlasu,
+// v odznaku BETA pri názve a v ukazovateľoch načítania dopravy a kamier — prvé meranie ich nevidelo,
+// lebo bežalo s už uloženou voľbou súhlasu a ukazovatele sú viditeľné len počas načítania.
+test('lišta súhlasu, odznak BETA pri názve a ukazovatele načítania majú najmenej 10 px', () => {
+  // + tlačidlo „Kartičky" v nadpise zóny KONFLIKTY (vidí ho len vlastník; 8,5 px → 10 px, 2026-12-10)
+  for (const sel of ['.oko-consent-status', '.oko-consent-tile-name', '.oko-consent-tile-value', '.beta-badge', '#traffic-sync-chip,\n#cctv-sync-chip',
+    '#left-panel-stack > .lane-zone > .oko-conflicts-launch', 'body.oko-mobile #oko-consent .oko-consent-policy']) {
+    const px = lastFontPx(sel);
+    assert.ok(px !== null, `${sel}: pravidlo s veľkosťou písma existuje`);
+    assert.ok(px >= 10, `${sel}: ${px} px`);
+  }
+});
+
 test('dolný dok: hlas, popisy a štýly najmenej 10 px — jeden blok na konci prebije staršie vrstvy (rem, médiá)', () => {
   const at = css.indexOf('Čitateľnosť písma v doku (2026-12-09');
   const icons = css.indexOf('Ikony Material Symbols Outlined — vlastný výrez');

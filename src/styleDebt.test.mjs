@@ -20,7 +20,7 @@ const CEILING = Object.freeze({
   distinctHex: 188,
   distinctRgbTriples: 187,
   accentLiterals: 0,
-  fontSizesUnder10px: 334, // 2026-12-09: 356 → 334, viditeľné texty najmenej 10 px (src/readableFonts.test.mjs)
+  fontSizesUnder10px: 328, // 2026-12-09/10: 356 → 334 → 330 → 328, viditeľné texty najmenej 10 px (src/readableFonts.test.mjs)
   distinctFontSizes: 53,
   distinctZIndex: 48,
   outlineNone: 55,
