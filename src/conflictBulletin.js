@@ -248,7 +248,7 @@ function ensureStyle(doc) {
 .oko-bul-regions{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 7px;flex:0 0 auto;}
 .oko-bul-chip{appearance:none;cursor:pointer;flex:0 0 auto;padding:3px 8px;border-radius:7px;
   background:rgba(11,22,34,.5);color:#8aa0b6;border:1px solid rgba(120,150,180,.26);
-  font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:8.5px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;}
+  font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;}
 .oko-bul-chip:hover{color:#dbeafe;border-color:rgba(120,150,180,.5);}
 .oko-bul-chip.is-active{color:#fff;background:rgba(240,87,77,.22);border-color:rgba(240,87,77,.6);}
 .oko-bul-list{display:flex;flex-direction:column;gap:7px;overflow-y:auto;flex:1 1 auto;min-height:0;}
@@ -262,18 +262,18 @@ function ensureStyle(doc) {
   background:rgba(11,22,34,.72);color:#fff;font-size:9px;display:flex;align-items:center;justify-content:center;padding-left:1px;box-shadow:0 0 0 1px rgba(255,255,255,.3);}
 .oko-bul-txt{min-width:0;flex:1 1 auto;}
 .oko-bul-head{display:flex;align-items:center;gap:6px;margin-bottom:2px;flex-wrap:wrap;}
-.oko-bul-badge{font-size:8px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:0 5px;border-radius:5px;border:1px solid currentColor;}
+.oko-bul-badge{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:0 5px;border-radius:5px;border:1px solid currentColor;}
 .oko-bul-badge.oko-inc-critical{color:#f87171;}
 .oko-bul-badge.oko-inc-major{color:#ffb547;}
 .oko-bul-badge.oko-inc-minor{color:#39d0ff;}
 .oko-bul-badge.oko-bul-src{color:#8fd9ff;border-style:dashed;}
-.oko-bul-place{font-size:9px;letter-spacing:.04em;color:#ffb547;text-transform:uppercase;}
-.oko-bul-age{font-size:9px;color:#6f8398;margin-left:auto;}
+.oko-bul-place{font-size:10px;letter-spacing:.04em;color:#ffb547;text-transform:uppercase;}
+.oko-bul-age{font-size:10px;color:#6f8398;margin-left:auto;}
 .oko-bul-title{font-size:11px;line-height:1.3;color:#eaf2ff;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
-.oko-bul-src{font-size:9px;color:#6f8398;margin-top:1px;}
+.oko-bul-src{font-size:10px;color:#6f8398;margin-top:1px;}
 .oko-bul-note{font-size:11px;color:#8aa0b6;padding:4px 0;}
 .oko-bul-foot{margin-top:6px;flex:0 0 auto;}
-.oko-bul-disc{font-size:8.5px;line-height:1.3;color:#6f8398;letter-spacing:.02em;}
+.oko-bul-disc{font-size:10px;line-height:1.3;color:#6f8398;letter-spacing:.02em;}
 `;
   (doc.head || doc.documentElement).appendChild(style);
 }

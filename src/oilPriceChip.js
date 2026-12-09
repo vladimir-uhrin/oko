@@ -266,43 +266,43 @@ function ensureStyle(doc) {
 .oko-oil-usd{color:#eaf2ff;font-variant-numeric:tabular-nums;}
 .oko-oil-eur{color:#aebfd2;font-size:11px;font-variant-numeric:tabular-nums;}
 .oko-oil-chg{margin-left:auto;font-size:11px;font-variant-numeric:tabular-nums;}
-.oko-oil-periods{display:flex;flex-wrap:wrap;gap:4px 8px;margin:2px 0 3px;font-size:9.5px;}
+.oko-oil-periods{display:flex;flex-wrap:wrap;gap:4px 8px;margin:2px 0 3px;font-size:10px;}
 .oko-oil-per{display:flex;gap:3px;}
 .oko-oil-per-k{color:#6f8398;}
 .oko-oil-per-v{font-variant-numeric:tabular-nums;}
 .oko-oil-bar{position:relative;height:4px;border-radius:2px;background:linear-gradient(90deg,#37507055,#39d0ff55);margin:3px 0 2px;}
 .oko-oil-bar-dot{position:absolute;top:50%;width:7px;height:7px;border-radius:50%;background:#eaf2ff;transform:translate(-50%,-50%);box-shadow:0 0 4px rgba(0,0,0,.6);}
-.oko-oil-r52{font-size:9px;color:#6f8398;font-variant-numeric:tabular-nums;}
+.oko-oil-r52{font-size:10px;color:#6f8398;font-variant-numeric:tabular-nums;}
 .oko-oil-up{color:#4ade80;}
 .oko-oil-down{color:#f87171;}
 .oko-oil-flat{color:#8aa0b6;}
 .oko-oil-spread{font-size:10px;color:#aebfd2;margin:4px 0 2px;font-variant-numeric:tabular-nums;}
 .oko-oil-ranges{display:flex;gap:5px;margin:4px 0 2px;}
 .oko-oil-range{appearance:none;background:rgba(57,208,255,.08);border:1px solid rgba(57,208,255,.25);color:#8aa0b6;
-  font:inherit;font-size:9.5px;letter-spacing:.05em;padding:2px 8px;border-radius:6px;cursor:pointer;}
+  font:inherit;font-size:10px;letter-spacing:.05em;padding:2px 8px;border-radius:6px;cursor:pointer;}
 .oko-oil-range:hover{color:#dbeafe;}
 .oko-oil-range.is-active{background:rgba(57,208,255,.22);color:#eaf2ff;border-color:rgba(57,208,255,.5);}
 .oko-oil-canvas{display:block;width:210px;height:88px;max-width:100%;margin:3px auto 3px;}
-.oko-oil-commods{display:flex;flex-wrap:wrap;gap:4px 10px;margin:3px 0 2px;font-size:9.5px;color:#c8d6e6;}
+.oko-oil-commods{display:flex;flex-wrap:wrap;gap:4px 10px;margin:3px 0 2px;font-size:10px;color:#c8d6e6;}
 .oko-oil-commod{display:flex;gap:4px;align-items:baseline;}
 .oko-oil-commod-k{color:#6f8398;}
 .oko-oil-commod-v{font-variant-numeric:tabular-nums;}
 .oko-oil-note{font-size:11px;color:#8aa0b6;padding:2px 0;}
-.oko-oil-foot{margin-top:5px;font-size:9px;line-height:1.3;color:#6f8398;letter-spacing:.02em;}
+.oko-oil-foot{margin-top:5px;font-size:10px;line-height:1.3;color:#6f8398;letter-spacing:.02em;}
 .oko-oilc{margin:5px 0 3px;}
 .oko-oilc-legend{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:4px;}
 .oko-oilc-chip{appearance:none;background:transparent;border:1px solid var(--c);color:var(--c);opacity:.42;
-  font:inherit;font-size:9.5px;letter-spacing:.03em;padding:1px 7px;border-radius:9px;cursor:pointer;}
+  font:inherit;font-size:10px;letter-spacing:.03em;padding:1px 7px;border-radius:9px;cursor:pointer;}
 .oko-oilc-chip.is-on{opacity:1;background:color-mix(in srgb, var(--c) 18%, transparent);}
 .oko-oilc-ranges{display:flex;gap:5px;margin-bottom:4px;}
 .oko-oilc-range{appearance:none;background:rgba(57,208,255,.08);border:1px solid rgba(57,208,255,.25);color:#8aa0b6;
-  font:inherit;font-size:9.5px;letter-spacing:.05em;padding:2px 8px;border-radius:6px;cursor:pointer;}
+  font:inherit;font-size:10px;letter-spacing:.05em;padding:2px 8px;border-radius:6px;cursor:pointer;}
 .oko-oilc-range:hover{color:#dbeafe;}
 .oko-oilc-range.is-on{background:rgba(57,208,255,.22);color:#eaf2ff;border-color:rgba(57,208,255,.5);}
 .oko-oilc-holder{position:relative;width:100%;}
 .oko-oilc-canvas{display:block;width:100%;cursor:ew-resize;touch-action:none;}
 .oko-oilc-tip{position:absolute;pointer-events:none;background:rgba(6,14,22,.95);border:1px solid rgba(57,208,255,.3);
-  border-radius:7px;padding:5px 7px;font-size:9.5px;color:#dbeafe;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.5);z-index:2;}
+  border-radius:7px;padding:5px 7px;font-size:10px;color:#dbeafe;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.5);z-index:2;}
 .oko-oilc-tip[hidden]{display:none;}
 .oko-oilc-tip-d{color:#8aa0b6;margin-bottom:2px;}
 .oko-oilc-tip-r{display:flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums;}

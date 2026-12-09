@@ -1587,7 +1587,7 @@ html.oko-preloader-demo #loading-screen.hidden {
   justify-content: space-between;
   color: rgba(190, 221, 230, 0.62);
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 10px;
   letter-spacing: 1.35px;
 }
 
@@ -1604,7 +1604,7 @@ html.oko-preloader-demo #loading-screen.hidden {
   gap: 4px;
   padding: 4px 7px;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.6px;
   text-transform: uppercase;
   white-space: nowrap;
@@ -1687,7 +1687,7 @@ html.oko-preloader-demo #loading-screen.hidden {
 .map-stack-chip--variant {
   flex: 1 1 0;
   padding: 3px 6px;
-  font-size: 8px;
+  font-size: 10px;
   letter-spacing: 0.4px;
 }
 
@@ -1717,7 +1717,7 @@ body[data-auto-basemap] .map-stack-chip.active:not(.map-stack-chip--variant)::af
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.8px;
   color: var(--accent);
   text-align: center;
@@ -6466,7 +6466,7 @@ body.cockpit-mode #intel-hud .hud-right-edge { right: 22px; }
   border-radius: 5px;
   color: #8fcfff;
   background: rgba(42, 113, 171, 0.12);
-  font: 7px/1.1 var(--font-mono);
+  font: 10px/1.1 var(--font-mono);
   letter-spacing: 0.1em;
   cursor: var(--cursor-pointer);
 }
@@ -6999,7 +6999,7 @@ body.cockpit-mode #intel-hud .hud-right-edge { right: 22px; }
 .data-toggle-chip {
   padding: 2px 7px;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 10px;
   letter-spacing: 1.2px;
   color: var(--text-dim);
   background: rgba(255, 255, 255, 0.04);
@@ -7464,7 +7464,7 @@ body.cockpit-mode #intel-hud .hud-right-edge { right: 22px; }
 #left-panel-stack > #mideast-panel { order: 22; }
 #left-panel-stack > #gas-panel { order: 31; }
 /* #oil-panel (order 32) zanikol 2026-10-11 — ceny ropy sú časťou #gas-panel (Ropa a plyn). */
-.energy-subhead { margin: 8px 0 4px; font: 9px/14px var(--font-mono, monospace); letter-spacing: 3px; text-transform: uppercase; color: var(--text-dim); opacity: 0.8; }
+.energy-subhead { margin: 8px 0 4px; font: 10px/14px var(--font-mono, monospace); letter-spacing: 3px; text-transform: uppercase; color: var(--text-dim); opacity: 0.8; }
 .energy-subhead + .oil-body { margin-bottom: 6px; }
 .energy-subhead + .power-body { margin-bottom: 6px; }
 .power-body .gas-subrow[data-level="nodata"] .gas-subrow-value { color: var(--text-dim); }
@@ -8972,7 +8972,9 @@ body:not(.ui-clean-view):not(.recording-mode) #cesium-credits {
 
 /* ── Command dock refinement: stacked trays + voice states ── */
 #command-dock {
-  --dock-voice-width: 8.75rem;
+  /* 2026-12-09: 8,75 → 10,75 rem — pri písme 10 px sa „HLAS PRIPRAVENÝ" do užšieho nezmestil (elipsa).
+     Pod 900 px ostáva 8,75 rem (blok @media (max-width: 900px) nižšie). */
+  --dock-voice-width: 10.75rem;
   --dock-location-pinned-height: 0px;
   --dock-presets-pinned-height: 0px;
   --dock-pinned-stack-height: 0px;
@@ -9412,6 +9414,11 @@ body:not(.ui-clean-view):not(.recording-mode):has(#intel-hud[data-variant='minim
 
   #command-dock .gev-voice-error-tray {
     width: min(24rem, calc(100vw - 1.5rem));
+  }
+
+  /* Užšie okná: pôvodná šírka hlasu (širšia od 2026-12-09 len nad 900 px). */
+  #command-dock {
+    --dock-voice-width: 8.75rem;
   }
 }
 
@@ -12156,7 +12163,7 @@ body.recording-mode .state-strip {
 .ukraine-chips { display: flex; gap: 4px; flex-wrap: wrap; }
 .ukraine-counts {
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.06em;
   color: var(--text-secondary);
 }
@@ -12166,7 +12173,7 @@ body.recording-mode .state-strip {
   text-align: left;
   padding: 4px 8px;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.06em;
   color: var(--text-secondary);
   background: rgba(255, 255, 255, 0.03);
@@ -12181,7 +12188,7 @@ body.recording-mode .state-strip {
 .ukraine-note {
   margin: 0;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
   line-height: 1.45;
   letter-spacing: 0.02em;
   color: var(--text-secondary);
@@ -12190,11 +12197,11 @@ body.recording-mode .state-strip {
 /* Etapa 2: hlásenie GŠ (karta), počty na smeroch, správy. */
 .ukraine-report { gap: 5px; }
 .ukraine-report-summary { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.04em; color: #d6f3fa; }
-.ukraine-report-strikes { font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.03em; color: var(--text-secondary); }
+.ukraine-report-strikes { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.03em; color: var(--text-secondary); }
 .ukraine-report-foot { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.ukraine-report-link { font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.06em; color: var(--accent); text-decoration: none; }
+.ukraine-report-link { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.06em; color: var(--accent); text-decoration: none; }
 .ukraine-report-link:hover { text-decoration: underline; }
-.ukraine-report-source { font-family: var(--font-mono); font-size: 8px; letter-spacing: 0.04em; color: var(--text-dim); }
+.ukraine-report-source { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.04em; color: var(--text-dim); }
 .ukraine-dir { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .ukraine-dir-name { flex: 1 1 auto; min-width: 0; }
 .ukraine-dir-count {
@@ -12204,7 +12211,7 @@ body.recording-mode .state-strip {
   border-radius: 3px;
   text-align: center;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.04em;
   background: rgba(11, 22, 34, 0.7);
@@ -12233,10 +12240,10 @@ body.recording-mode .state-strip {
 .ukraine-dircard[hidden] { display: none; }
 .ukraine-dircard-head { display: flex; flex-direction: column; gap: 1px; }
 .ukraine-dircard-name { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.06em; color: var(--text-primary); }
-.ukraine-dircard-gs { font-family: var(--font-mono); font-size: 8px; letter-spacing: 0.03em; color: var(--text-dim); }
+.ukraine-dircard-gs { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.03em; color: var(--text-dim); }
 .ukraine-dircard-today { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
 .ukraine-dircard-num { font-family: var(--font-mono); font-size: 18px; font-weight: 700; line-height: 1; color: #e6eef4; }
-.ukraine-dircard-unit { flex: 1 1 auto; min-width: 0; font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.03em; color: var(--text-secondary); }
+.ukraine-dircard-unit { flex: 1 1 auto; min-width: 0; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.03em; color: var(--text-secondary); }
 .ukraine-dircard-trend {
   flex: 0 0 auto;
   padding: 1px 5px;
@@ -12275,9 +12282,9 @@ body.recording-mode .state-strip {
 .ukraine-dircard-bar.is-partial {
   background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--accent) 60%, transparent) 0 2px, transparent 2px 4px);
 }
-.ukraine-dircard-axis { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 8px; letter-spacing: 0.04em; color: var(--text-dim); }
-.ukraine-dircard-stats { font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.03em; color: var(--text-secondary); }
-.ukraine-dircard-places-title { margin-top: 2px; font-family: var(--font-mono); font-size: 8px; letter-spacing: 0.08em; color: var(--text-dim); }
+.ukraine-dircard-axis { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.04em; color: var(--text-dim); }
+.ukraine-dircard-stats { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.03em; color: var(--text-secondary); }
+.ukraine-dircard-places-title { margin-top: 2px; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.08em; color: var(--text-dim); }
 .ukraine-dircard-places-title[hidden], .ukraine-dircard-places[hidden] { display: none; }
 .ukraine-dircard-places { display: flex; flex-wrap: wrap; gap: 3px; }
 .ukraine-dircard-place {
@@ -12293,11 +12300,11 @@ body.recording-mode .state-strip {
   transition: all var(--transition-fast);
 }
 .ukraine-dircard-place:hover, .ukraine-dircard-place:focus-visible { color: var(--accent); border-color: var(--accent); outline: none; }
-.ukraine-dircard-dim { font-family: var(--font-mono); font-size: 9px; color: var(--text-dim); }
-.ukraine-dircard-status { margin: 0; font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.03em; color: var(--text-secondary); }
+.ukraine-dircard-dim { font-family: var(--font-mono); font-size: 10px; color: var(--text-dim); }
+.ukraine-dircard-status { margin: 0; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.03em; color: var(--text-secondary); }
 .ukraine-dircard-status[hidden] { display: none; }
 .ukraine-dircard-status[data-state="error"] { color: var(--color-warn); }
-.ukraine-dircard-note { margin: 2px 0 0; font-family: var(--font-mono); font-size: 8px; line-height: 1.4; letter-spacing: 0.02em; color: var(--text-dim); }
+.ukraine-dircard-note { margin: 2px 0 0; font-family: var(--font-mono); font-size: 10px; line-height: 1.4; letter-spacing: 0.02em; color: var(--text-dim); }
 .ukraine-news { display: flex; flex-direction: column; min-height: 0; }
 /*
  * BLÍZKY VÝCHOD (2026-09-26, etapa 1): telo panela dejísk. Zámerne KÓPIA
@@ -15106,6 +15113,30 @@ body.scene-playback-mode #oko-theme,
 body.recording-mode #oko-theme,
 body.embed-mode #oko-theme,
 body:has(> #oko-video-hud) #oko-theme { display: none; }
+
+/* ═══ Čitateľnosť písma v doku (2026-12-09, krok 2 auditu UI) ═══
+   Hlasový dok mal 6–7 px (0,39–0,46 rem), popisy Poloha / Vizuálne predvoľby a štýly 8–9 px. Pravidlá doku sú
+   vo viacerých vrstvách (rem, médiá), preto jeden blok na konci s rovnakými selektormi: najmenej 10 px. */
+#command-dock .gev-voice-kicker,
+#command-dock #gev-voice-status,
+#command-dock #gev-voice-detail,
+#command-dock #gev-voice-control[data-status='connecting'] #gev-voice-detail,
+#command-dock #gev-voice-control[data-status='listening'] #gev-voice-detail,
+#command-dock #gev-voice-control[data-status='executing'] #gev-voice-detail {
+  font-size: 10px;
+  letter-spacing: 0.02em;
+}
+#command-dock .gev-mic-label { font-size: 10px; letter-spacing: 0.02em; }
+#command-dock .location-toolbar-label,
+#command-dock .panel-title,
+#command-dock .btn-label,
+#command-dock .dock-label-short { font-size: 10px; }
+/* Tarifa hlasu (STD) a cena (ZADARMO) v hlavičke doku mali 0,4 rem = 6,4 px. */
+#command-dock .gev-voice-tier-btn,
+#command-dock .gev-voice-cost-value { font-size: 10px; letter-spacing: 0.02em; }
+
+/* Paleta: počet výsledkov len pre čítačky obrazovky (role=status). */
+.oko-cmd-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* ═══ Ikony Material Symbols Outlined — vlastný výrez (2026-10-31) ═══
    Namiesto celého písma z Google Fonts (PageSpeed: 324 KB, najväčší súbor po Cesiu a balíku) sa načíta

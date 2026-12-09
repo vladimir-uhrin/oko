@@ -154,3 +154,48 @@ test('jednotné hľadanie: lietadlá podľa dopytu hneď, svet neskôr bez presk
   st.input.dispatch('keydown', { key: 'Enter' });
   assert.deepEqual(geo, ['ruslan']);
 });
+
+// 2026-12-09 (krok 2 auditu UI): paleta pre čítačky obrazovky — vzor ARIA combobox.
+test('prístupnosť: pole je combobox, výsledky listbox, riadky option; vybraný riadok hlási aria-activedescendant', () => {
+  const doc = fakeDoc();
+  const cmds = [
+    { id: 's', label: 'Hormuzský prieliv', group: 'scene', run: () => {} },
+    { id: 'l', label: 'Lietadlá', group: 'layer', run: () => {} },
+    { id: 'v', label: 'Celý svet', group: 'view', run: () => {} },
+  ];
+  const tr = (k, v) => (v ? `${k}:${JSON.stringify(v)}` : k);
+  const p = createCommandPalette({ documentRef: doc, translate: tr, getCommands: () => cmds });
+  const st = p._getStateForTest();
+  assert.equal(st.root.getAttribute('role'), 'dialog');
+  assert.equal(st.root.getAttribute('aria-modal'), 'true');
+  assert.equal(st.input.getAttribute('role'), 'combobox');
+  assert.equal(st.input.getAttribute('aria-autocomplete'), 'list');
+  assert.equal(st.input.getAttribute('aria-controls'), st.results.id);
+  assert.equal(st.results.getAttribute('role'), 'listbox');
+  p.open();
+  const rows = st.rows().map((r) => r.node);
+  assert.equal(rows.length, 3);
+  for (const row of rows) {
+    assert.equal(row.getAttribute('role'), 'option');
+    assert.equal(row.tabIndex, -1, 'voľby sa vyberajú šípkami v poli, nie tabulátorom');
+    assert.ok(row.id);
+  }
+  assert.equal(new Set(rows.map((r) => r.id)).size, 3, 'id sú jedinečné');
+  assert.equal(st.input.getAttribute('aria-expanded'), 'true');
+  assert.equal(st.input.getAttribute('aria-activedescendant'), rows[0].id);
+  assert.deepEqual(rows.map((r) => r.getAttribute('aria-selected')), ['true', 'false', 'false']);
+  st.input.dispatch('keydown', { key: 'ArrowDown' });
+  assert.equal(st.input.getAttribute('aria-activedescendant'), rows[1].id);
+  assert.deepEqual(rows.map((r) => r.getAttribute('aria-selected')), ['false', 'true', 'false']);
+  // nadpisy skupín nie sú voľby
+  const groups = st.results.children.filter((c) => c.className.includes('oko-cmd-group'));
+  assert.ok(groups.length > 0 && groups.every((g) => g.getAttribute('role') === 'presentation'));
+  // počet výsledkov sa hlási pri písaní, nie pri úvodnej ponuke
+  const status = st.box.children.find((c) => c.className.includes('oko-cmd-status'));
+  assert.equal(status.getAttribute('role'), 'status');
+  assert.equal(status.textContent, '');
+  st.input.value = 'lie'; st.input.dispatch('input');
+  assert.equal(status.textContent, 'cmd.results-count:{"n":1}');
+  st.input.value = 'zzzz'; st.input.dispatch('input');
+  assert.equal(status.textContent, 'cmd.empty');
+});

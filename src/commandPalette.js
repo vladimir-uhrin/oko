@@ -92,27 +92,56 @@ export function createCommandPalette({
   const _asyncCache = new Map(); // dopyt → príkazy (alebo null = práve beží)
   let _asyncTimer = null;
 
+  // Prístupnosť (2026-12-09, krok 2 auditu UI): vzor ARIA combobox — pole je combobox, výsledky listbox, riadky
+  // option; vybraný riadok hlási aria-activedescendant (fokus ostáva v poli), počet výsledkov stavový riadok.
   const root = el(doc, 'div', 'oko-cmd');
   root.id = COMMAND_PALETTE_ID;
   root.hidden = true;
+  root.setAttribute('role', 'dialog');
+  root.setAttribute('aria-modal', 'true');
+  root.setAttribute('aria-label', translate('cmd.dialog'));
   const box = el(doc, 'div', 'oko-cmd-box');
   const input = el(doc, 'input', 'oko-cmd-input');
   input.type = 'text';
   input.setAttribute('placeholder', translate('cmd.placeholder'));
   input.setAttribute('aria-label', translate('cmd.placeholder'));
+  input.setAttribute('role', 'combobox');
+  input.setAttribute('aria-autocomplete', 'list');
+  input.setAttribute('aria-controls', `${COMMAND_PALETTE_ID}-results`);
+  input.setAttribute('aria-expanded', 'false');
+  input.setAttribute('autocomplete', 'off');
   const results = el(doc, 'div', 'oko-cmd-results');
-  box.append(input, results);
+  results.id = `${COMMAND_PALETTE_ID}-results`;
+  results.setAttribute('role', 'listbox');
+  results.setAttribute('aria-label', translate('cmd.results-label'));
+  const status = el(doc, 'div', 'oko-cmd-status');
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+  box.append(input, results, status);
   root.append(box);
   doc.body.appendChild(root);
 
+  let _optSeq = 0;
+  /** Riadok výsledku ako voľba zoznamu: mimo poradia Tab (vyberá sa šípkami v poli), s vlastným id. */
+  function option(node) {
+    node.setAttribute('role', 'option');
+    node.setAttribute('aria-selected', 'false');
+    node.tabIndex = -1;
+    _optSeq += 1;
+    node.id = `${COMMAND_PALETTE_ID}-opt-${_optSeq}`;
+    return node;
+  }
+  /** Nadpis skupiny a poznámka nie sú voľby — text ostáva, rola nie. */
+  function presentational(node) { node.setAttribute('role', 'presentation'); return node; }
   function runCommand(cmd) {
     close();
     try { cmd.run?.(); } catch (error) { console.warn('[cmd] run failed:', error?.message || error); }
   }
   function select(i) {
-    if (!_rows.length) { _sel = -1; return; }
+    if (!_rows.length) { _sel = -1; input.removeAttribute?.('aria-activedescendant'); return; }
     _sel = (i + _rows.length) % _rows.length;
-    _rows.forEach((r, idx) => r.node.classList.toggle('is-sel', idx === _sel));
+    _rows.forEach((r, idx) => { r.node.classList.toggle('is-sel', idx === _sel); r.node.setAttribute('aria-selected', idx === _sel ? 'true' : 'false'); });
+    input.setAttribute('aria-activedescendant', _rows[_sel].node.id);
     try { _rows[_sel].node.scrollIntoView({ block: 'nearest' }); } catch { /* */ }
   }
   function scheduleAsync(q) {
@@ -153,11 +182,11 @@ export function createCommandPalette({
     for (const g of order) {
       const items = groups.get(g);
       if (!items || (!items.length && !(pending && g === asyncGroup))) continue;
-      results.append(el(doc, 'div', 'oko-cmd-group', translate(`cmd.group.${g}`)));
-      if (pending && g === asyncGroup) results.append(el(doc, 'div', 'oko-cmd-note oko-cmd-pending', translate('cmd.searching')));
+      results.append(presentational(el(doc, 'div', 'oko-cmd-group', translate(`cmd.group.${g}`))));
+      if (pending && g === asyncGroup) results.append(presentational(el(doc, 'div', 'oko-cmd-note oko-cmd-pending', translate('cmd.searching'))));
       for (const c of items) {
-        if (c.kind === 'note') { results.append(el(doc, 'div', 'oko-cmd-note', c.label)); continue; }
-        const row = el(doc, 'button', 'oko-cmd-row');
+        if (c.kind === 'note') { results.append(presentational(el(doc, 'div', 'oko-cmd-note', c.label))); continue; }
+        const row = option(el(doc, 'button', 'oko-cmd-row'));
         row.type = 'button';
         row.append(el(doc, 'span', 'oko-cmd-label', c.label));
         if (c.hint) row.append(el(doc, 'span', 'oko-cmd-hint', c.hint));
@@ -169,8 +198,8 @@ export function createCommandPalette({
     }
     // Miesto na mape: vždy posledný riadok (jednotné hľadanie), skupina „Miesto".
     if (qt && typeof onGeocode === 'function') {
-      if (found.length || dynamic.length || asyncCmds.length || pending) results.append(el(doc, 'div', 'oko-cmd-group', translate('cmd.group.place')));
-      const row = el(doc, 'button', 'oko-cmd-row');
+      if (found.length || dynamic.length || asyncCmds.length || pending) results.append(presentational(el(doc, 'div', 'oko-cmd-group', translate('cmd.group.place'))));
+      const row = option(el(doc, 'button', 'oko-cmd-row'));
       row.type = 'button';
       row.append(el(doc, 'span', 'oko-cmd-label', translate('cmd.geocode', { q: q.trim() })));
       const q2 = q.trim();
@@ -178,7 +207,11 @@ export function createCommandPalette({
       results.append(row);
       _rows.push({ id: 'geocode', node: row, run: () => { close(); try { onGeocode(q2); } catch { /* */ } } });
     }
-    if (!_rows.length && !pending) results.append(el(doc, 'div', 'oko-cmd-empty', translate('cmd.empty')));
+    if (!_rows.length && !pending) results.append(presentational(el(doc, 'div', 'oko-cmd-empty', translate('cmd.empty'))));
+    input.setAttribute('aria-expanded', _rows.length ? 'true' : 'false');
+    // Počet sa hlási len pri písaní (prázdne pole = úvodná ponuka, tá sa nečíta).
+    const announce = qt ? (_rows.length ? translate('cmd.results-count', { n: _rows.length }) : translate('cmd.empty')) : '';
+    if (status.textContent !== announce) status.textContent = announce;
     // Neskorší výsledok nesmie preskočiť výber, na ktorom už používateľ stojí.
     const kept = keep ? _rows.findIndex((r) => r.id === keep) : -1;
     select(kept >= 0 ? kept : _rows.length ? 0 : -1);
