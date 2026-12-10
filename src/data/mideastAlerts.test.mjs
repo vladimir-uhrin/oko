@@ -117,3 +117,54 @@ test('klient: dopyty na trasy, 404 nesie stav, chybný tvar je chyba', async () 
   assert.equal(calls.at(-1), '/api/mideast/events/alerts/areas');
   assert.deepEqual(Object.keys(areas.areas), ['a']);
 });
+
+// ---- 2026-12-10: CPU profil ostrého servera — rozbor mirroru blokoval hlavné vlákno 3,0 s ----
+
+test('rozbor po kúskoch dáva presne to isté ako synchrónny (aj poradie kľúčov) a púšťa event loop', async () => {
+  const { parseAlertsMirrorAsync } = await import('./mideastAlerts.js');
+  const sync = parseAlertsMirror(ALERTS_MIRROR_JS);
+  let yields = 0;
+  // sliceMs 0 = prestávka po každej oblasti (v ostrej prevádzke po 12 ms práce)
+  const sliced = await parseAlertsMirrorAsync(ALERTS_MIRROR_JS, { sliceMs: 0, yieldFn: async () => { yields += 1; } });
+  assert.equal(JSON.stringify(sliced), JSON.stringify(sync));
+  assert.equal(yields, 2 + Object.keys(sync.catalog).length, 'pred rozborom, po JSON a po každej oblasti');
+  // S veľkorysým limitom sa medzi oblasťami neprerušuje — len dve pevné prestávky okolo JSON.parse.
+  yields = 0;
+  const whole = await parseAlertsMirrorAsync(ALERTS_MIRROR_JS, { sliceMs: 60_000, yieldFn: async () => { yields += 1; } });
+  assert.equal(yields, 2);
+  assert.deepEqual(whole, sync);
+  // Predvolená prestávka naozaj pustí časovače (žiadna reťaz mikroúloh).
+  let timerRan = false;
+  setTimeout(() => { timerRan = true; }, 0);
+  await parseAlertsMirrorAsync(ALERTS_MIRROR_JS);
+  assert.equal(timerRan, true);
+  assert.deepEqual(await parseAlertsMirrorAsync(ALERTS_MIRROR_JS, { minDay: '2026-06-01' }), parseAlertsMirror(ALERTS_MIRROR_JS, { minDay: '2026-06-01' }));
+});
+
+test('rozbor po kúskoch: chyby mirroru sa vrátia ako chyba, nie ako prázdny výsledok', async () => {
+  const { parseAlertsMirrorAsync } = await import('./mideastAlerts.js');
+  await assert.rejects(parseAlertsMirrorAsync('const DATA_UPDATED = "x";\n'), /EVENTS_BY_AREA/);
+  await assert.rejects(parseAlertsMirrorAsync('const EVENTS_BY_AREA = alert(1);\n'), /JSON/);
+});
+
+test('deň poplachu sa overuje raz na dátum: neplatné a staré dni sa preskočia pri každom výskyte', () => {
+  const events = [
+    ...Array.from({ length: 5 }, () => ({ d: '2026-03-01', k: 'r' })),
+    ...Array.from({ length: 4 }, () => ({ d: '2026-13-45', k: 'r' })), // nie je dátum
+    ...Array.from({ length: 3 }, () => ({ d: '2026-02-27', k: 'w' })), // pred prvým dňom archívu
+    ...Array.from({ length: 2 }, () => ({ d: '', k: 'd' })),
+    { k: 'r' }, { d: '2026-03-01', k: 'x' }, { d: '2026-03-02', k: 'd' }, null,
+  ];
+  const p = parseAlertsMirror(`const EVENTS_BY_AREA = ${JSON.stringify({ a: { name: 'x', events }, b: { name: 'y', events: [{ d: '2026-13-45', k: 'r' }, { d: '2026-03-01', k: 'w' }] } })};\n`);
+  assert.equal(p.events, 7);
+  assert.equal(p.skipped, 4 + 3 + 2 + 1 + 1 + 1 + 1);
+  assert.deepEqual(p.days, { '2026-03-01': { r: 5, w: 1, d: 0, areas: { a: { r: 5, w: 0, d: 0 }, b: { r: 0, w: 1, d: 0 } } }, '2026-03-02': { r: 0, w: 0, d: 1, areas: { a: { r: 0, w: 0, d: 1 } } } });
+});
+
+test('obnova archívu poplachov používa rozbor po kúskoch', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../../scripts/lib/mideastArchive.mjs', import.meta.url), 'utf8');
+  const refresh = src.slice(src.indexOf('export async function alertsRefresh('), src.indexOf('export async function alertsRefresh(') + 2500);
+  assert.match(refresh, /const parsed = await parseAlertsMirrorAsync\(body\);/);
+  assert.doesNotMatch(refresh, /parseAlertsMirror\(body\)/);
+});

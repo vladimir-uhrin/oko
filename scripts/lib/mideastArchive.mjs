@@ -59,7 +59,7 @@ import {
 } from '../../src/data/mideastIncidents.js';
 import {
   ALERTS_ATTRIBUTION, ALERTS_DISTRICT_URL, ALERTS_LICENSE, ALERTS_MIRROR_SITE, ALERTS_MIRROR_URL, ALERTS_POLYGON_ZIP_URL, MIDEAST_ALERTS_FIRST_DAY,
-  buildAlertAreas, parseAlertsMirror, parsePythonStringDict,
+  buildAlertAreas, parseAlertsMirrorAsync, parsePythonStringDict,
 } from '../../src/data/mideastAlerts.js';
 import { T4P_ATTRIBUTION, T4P_LICENSE, T4P_SITE, T4P_SUMMARY_URL, parseT4pSummary } from '../../src/data/mideastHumanitarian.js';
 import {
@@ -1070,7 +1070,8 @@ export async function alertsRefresh(root, { fetchImpl = fetch, now = Date.now(),
   try {
     const { res, body } = await fetchCapped(fetchImpl, ALERTS_MIRROR_URL, { timeoutMs: 180_000, maxBytes: ALERTS_MAX_BYTES, headers: { Accept: 'application/javascript, text/plain' } });
     if (!res.ok) throw new Error(`alerts mirror HTTP ${res.status}`);
-    const parsed = parseAlertsMirror(body);
+    // Po kúskoch (2026-12-10): synchrónny rozbor 20 MB mirroru blokoval hlavné vlákno servera až 3 s.
+    const parsed = await parseAlertsMirrorAsync(body);
     const dayKeys = Object.keys(parsed.days).sort();
     const last = dayKeys.at(-1) || null;
     const to = last && last > dayKey(nowMs) ? last : dayKey(nowMs);

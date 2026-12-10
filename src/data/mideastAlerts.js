@@ -87,25 +87,70 @@ export function parseMirrorVariables(text) {
  * @returns {{ dataUpdated: string|null, catalog: Record<string, string>, days: Record<string, {r:number,w:number,d:number,areas:Record<string,{r:number,w:number,d:number}>}>, events: number, skipped: number }}
  */
 export function parseAlertsMirror(text, { minDay = MIDEAST_ALERTS_FIRST_DAY } = {}) {
-  const vars = parseMirrorVariables(text);
+  const acc = alertsAccumulator(parseMirrorVariables(text), minDay);
+  for (const [slug, area] of acc.entries) acc.addArea(slug, area);
+  return acc.result();
+}
+
+/** Koľko ms smie rozbor mirroru držať vlákno, kým pustí event loop (parseAlertsMirrorAsync). */
+export const ALERTS_PARSE_SLICE_MS = 12;
+
+/**
+ * Ten istý rozbor ako parseAlertsMirror, ale po kúskoch (2026-12-10): mirror má 20 MB a 270 000 poplachov
+ * a synchrónny rozbor držal hlavné vlákno servera 0,7 s (pod záťažou stroja 3,0 s — CPU profil ostrého
+ * oko-api, obnova archívu každých 6 h a po každom štarte). Nedeliteľný ostáva len JSON.parse (~0,15 s);
+ * sčítanie po oblastiach pustí event loop vždy po `sliceMs`. Výsledok je zhodný aj poradím kľúčov.
+ * @param {string} text obsah events.js
+ * @param {{ minDay?: string, sliceMs?: number, yieldFn?: () => Promise<void>, now?: () => number }} [opts]
+ */
+export async function parseAlertsMirrorAsync(text, {
+  minDay = MIDEAST_ALERTS_FIRST_DAY,
+  sliceMs = ALERTS_PARSE_SLICE_MS,
+  yieldFn = () => new Promise((resolve) => setTimeout(resolve, 0)),
+  now = () => performance.now(),
+} = {}) {
+  await yieldFn();
+  const acc = alertsAccumulator(parseMirrorVariables(text), minDay);
+  await yieldFn();
+  let started = now();
+  for (const [slug, area] of acc.entries) {
+    acc.addArea(slug, area);
+    if (now() - started >= sliceMs) { await yieldFn(); started = now(); }
+  }
+  return acc.result();
+}
+
+/** Sčítanie poplachov po dňoch a oblastiach — spoločné jadro synchrónneho rozboru aj rozboru po kúskoch. */
+function alertsAccumulator(vars, minDay) {
   const byArea = vars.EVENTS_BY_AREA;
   if (!byArea || typeof byArea !== 'object') throw new Error('alerts mirror: EVENTS_BY_AREA missing');
   const catalog = {};
   const days = {};
   let events = 0; let skipped = 0;
-  for (const [slug, area] of Object.entries(byArea)) {
-    const name = normaliseAreaName(area?.name || vars.AREA_CATALOG?.[slug]?.name || slug);
-    catalog[slug] = name;
+  // Deň sa overí raz na rôzny dátum (2026-12-10): 270 000 poplachov má ~250 rôznych dní, no isDay (výraz +
+  // Date.parse) bežal pre každý poplach a robil dve tretiny času sčítania.
+  const dayAccepted = new Map();
+  const acceptDay = (day) => {
+    let ok = dayAccepted.get(day);
+    if (ok === undefined) { ok = isDay(day) && day >= minDay; dayAccepted.set(day, ok); }
+    return ok;
+  };
+  const addArea = (slug, area) => {
+    catalog[slug] = normaliseAreaName(area?.name || vars.AREA_CATALOG?.[slug]?.name || slug);
     for (const e of Array.isArray(area?.events) ? area.events : []) {
       const day = String(e?.d || '');
       const kind = String(e?.k || '');
-      if (!isDay(day) || day < minDay || !ALERT_KIND_IDS.includes(kind)) { skipped += 1; continue; }
+      if (!acceptDay(day) || !ALERT_KIND_IDS.includes(kind)) { skipped += 1; continue; }
       const d = days[day] || (days[day] = { r: 0, w: 0, d: 0, areas: {} });
       const a = d.areas[slug] || (d.areas[slug] = { r: 0, w: 0, d: 0 });
       d[kind] += 1; a[kind] += 1; events += 1;
     }
-  }
-  return { dataUpdated: typeof vars.DATA_UPDATED === 'string' ? vars.DATA_UPDATED : null, catalog, days, events, skipped };
+  };
+  return {
+    entries: Object.entries(byArea),
+    addArea,
+    result: () => ({ dataUpdated: typeof vars.DATA_UPDATED === 'string' ? vars.DATA_UPDATED : null, catalog, days, events, skipped }),
+  };
 }
 
 /** `"kľúč": "hodnota"` dvojice z generovaného Python slovníka (area_to_district.py). Pure. */
