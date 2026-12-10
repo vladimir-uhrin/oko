@@ -67,7 +67,7 @@ export function analytics(runtime, now, days) {
   }
   // Zverejnené príspevky Štúdia ako značky v grafe (deň → názvy).
   const published = new Map();
-  for (const post of runtime.store.studioPublished?.(now - range.length * DAY) ?? []) {
+  for (const post of runtime.store.studioPublishedMarks?.(now - range.length * DAY) ?? []) {
     const day = localDay(post.at);
     if (!byDay.has(day)) continue;
     published.set(day, [...(published.get(day) || []), post.title]);

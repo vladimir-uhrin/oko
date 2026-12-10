@@ -344,6 +344,15 @@ test('analytika: predchádzajúce obdobie rovnakej dĺžky a zverejnené príspe
   assert.equal(report.totals.views, 2);
   assert.equal(report.previous.views, 1);
   assert.deepEqual(report.published, []);
+  // Značky (2026-12-10): zverejnený príspevok sa v grafe ukáže v deň zverejnenia; nezverejnený a starší než obdobie nie.
+  const draft = (id, title) => store.studioInsert({ id, template: 'ua-media', eventKey: `k-${id}`, origin: 'auto', title, text: 't', card: {},
+    image: Buffer.from([1]), createdAt: clock.time - 86400_000 });
+  draft('p1', 'Kerčský most'); draft('p2', 'Front dnes'); draft('p3', 'Len návrh'); draft('p4', 'Dávno');
+  store.studioUpdate('p1', { status: 'published', publishedAt: clock.time - 2 * 86400_000 }, clock.time);
+  store.studioUpdate('p2', { status: 'published', publishedAt: clock.time - 2 * 86400_000 + 60_000 }, clock.time);
+  store.studioUpdate('p4', { status: 'published', publishedAt: clock.time - 30 * 86400_000 }, clock.time);
+  assert.deepEqual(analytics(runtime, clock.time, 7).published, [{ day: localDay(clock.time - 2 * 86400_000), titles: ['Kerčský most', 'Front dnes'] }]);
+  assert.equal(store.studioPublished(60).length, 3, 'zoznam pre Výkon ostáva pod pôvodným menom');
 });
 
 test('čo horí: výpadok zdroja, chyby 5xx, strop plateného zdroja, Štúdio; zoradené od najhoršieho', async t => {

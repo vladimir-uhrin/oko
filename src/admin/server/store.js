@@ -277,8 +277,12 @@ export function openAdminStore(filename, { slowStepMs = ADMIN_SLOW_STEP_MS } = {
     cardHealth: fromHour => db.prepare('SELECT hour, n, route, type, airline FROM card_health WHERE hour >= ? ORDER BY hour').all(fromHour),
     addLiveSample: (at, n) => { db.prepare('INSERT OR REPLACE INTO live_history (at, n) VALUES (?, ?)').run(at, n); },
     liveHistory: fromAt => db.prepare('SELECT at, n FROM live_history WHERE at >= ? ORDER BY at').all(fromAt),
-    /** Zverejnené príspevky Štúdia od `fromAt` — značky v grafe analytiky. */
-    studioPublished: fromAt => db.prepare(`SELECT published_at AS at, title FROM studio_drafts
+    /**
+     * Zverejnené príspevky Štúdia od `fromAt` — značky v grafe analytiky. Vlastné meno (2026-12-10): pod menom
+     * `studioPublished` ho v tom istom objekte prepisoval neskorší zoznam pre Výkon, takže graf značky nikdy
+     * nedostal (`post.at` bolo undefined).
+     */
+    studioPublishedMarks: fromAt => db.prepare(`SELECT published_at AS at, title FROM studio_drafts
       WHERE status = 'published' AND published_at >= ? ORDER BY published_at`).all(fromAt),
     /** Počty návrhov Štúdia podľa stavu (prehľad „čo horí"). */
     studioCounts() {
