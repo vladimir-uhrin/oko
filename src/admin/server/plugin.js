@@ -56,7 +56,12 @@ export function adminPlugin(env = process.env) {
       const writer = openAdminStoreWriter(dbFile, {
         onDown: () => { try { store.setAutoCheckpoint(ADMIN_AUTO_CHECKPOINT_PAGES); } catch { /* databáza je už zatvorená */ } },
       });
-      writer.ready.then(() => { if (writer.active()) store.setAutoCheckpoint(0); })
+      writer.ready.then(() => {
+        if (!writer.active()) return;
+        try { store.setAutoCheckpoint(0); } catch { return; /* server sa medzitým zatvoril */ }
+        // Jediný kladný signál v logu, že vlákno beží — inak by o ňom bolo počuť len pri chybe alebo pomalom zápise.
+        console.info('[admin] zápisy databázy bežia vo vedľajšom vlákne (telemetria, údržba, prenos WAL)');
+      })
         .catch(error => console.warn('[admin] zapisovacie vlákno databázy nenabehlo — zapisujem v hlavnom vlákne:', error?.message || error));
       const ownHosts = ['localhost', '127.0.0.1', ...String(env.AUTH_ORIGINS || '').split(',')
         .map(origin => { try { return new URL(origin.trim()).hostname.replace(/^www\./, ''); } catch { return ''; } }).filter(Boolean)];

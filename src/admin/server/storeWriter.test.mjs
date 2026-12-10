@@ -293,7 +293,8 @@ test('zapojenie v serveri: vlákno nad tou istou databázou, hlavné spojenie ne
   const src = readFileSync(new URL('./plugin.js', import.meta.url), 'utf8');
   assert.match(src, /const writer = openAdminStoreWriter\(dbFile, \{/);
   assert.match(src, /onDown: \(\) => \{ try \{ store\.setAutoCheckpoint\(ADMIN_AUTO_CHECKPOINT_PAGES\); \}/);
-  assert.match(src, /writer\.ready\.then\(\(\) => \{ if \(writer\.active\(\)\) store\.setAutoCheckpoint\(0\); \}\)/);
+  assert.match(src, /writer\.ready\.then\(\(\) => \{\s+if \(!writer\.active\(\)\) return;\s+try \{ store\.setAutoCheckpoint\(0\); \}/);
+  assert.match(src, /console\.info\('\[admin\] zápisy databázy bežia vo vedľajšom vlákne/, 'kladný signál v logu po vydaní');
   assert.match(src, /createAdminRuntime\(\{ store, writer, /);
   assert.match(src, /runtime\.stop\(\);\s+void runtime\.writer\?\.close\(\);[^\n]*\n\s+runtime\.store\.close\(\);/);
   const runtimeSrc = readFileSync(new URL('./runtime.js', import.meta.url), 'utf8');
