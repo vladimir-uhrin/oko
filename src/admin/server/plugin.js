@@ -4,7 +4,8 @@
 // Vlastné odpovede si preto nesú X-Robots-Tag samy (noIndexPlugin je až za ním).
 // Admin API (/api/admin/*) ostáva v auth službe; runtime si berie cez getAdminRuntime().
 import path from 'node:path';
-import { openAdminStore } from './store.js';
+import { ADMIN_AUTO_CHECKPOINT_PAGES, openAdminStore } from './store.js';
+import { openAdminStoreWriter } from './storeWriter.js';
 import { createAdminRuntime, secretValues } from './runtime.js';
 import { createStudio } from './studio/index.js';
 import { createAlerts } from './alerts.js';
@@ -47,11 +48,21 @@ export function adminPlugin(env = process.env) {
     const ensure = () => {
       if (runtime) return runtime;
       const authDb = path.resolve(root, env.AUTH_DB_PATH || '.auth-data/accounts.sqlite');
-      const store = openAdminStore(path.join(path.dirname(authDb), 'admin.sqlite'));
+      const dbFile = path.join(path.dirname(authDb), 'admin.sqlite');
+      const store = openAdminStore(dbFile);
+      // Pravidelné zápisy (telemetria, vzorka naživo, hodinová údržba) a prenos WAL robí vedľajšie vlákno —
+      // v hlavnom vlákne zastavovali server na 10–60 s (storeWriter.js). Kým vlákno beží, hlavné spojenie
+      // WAL samo neprenáša (prenos končí fsync-om); keď vlákno skončí, vráti sa predvolené správanie.
+      const writer = openAdminStoreWriter(dbFile, {
+        onDown: () => { try { store.setAutoCheckpoint(ADMIN_AUTO_CHECKPOINT_PAGES); } catch { /* databáza je už zatvorená */ } },
+      });
+      writer.ready.then(() => { if (writer.active()) store.setAutoCheckpoint(0); })
+        .catch(error => console.warn('[admin] zapisovacie vlákno databázy nenabehlo — zapisujem v hlavnom vlákne:', error?.message || error));
       const ownHosts = ['localhost', '127.0.0.1', ...String(env.AUTH_ORIGINS || '').split(',')
         .map(origin => { try { return new URL(origin.trim()).hostname.replace(/^www\./, ''); } catch { return ''; } }).filter(Boolean)];
-      runtime = createAdminRuntime({ store, ownHosts, secrets: secretValues(env),
+      runtime = createAdminRuntime({ store, writer, ownHosts, secrets: secretValues(env),
         port: () => server.httpServer?.address()?.port ?? null });
+      runtime.writer = writer;
       runtime.start();
       // Automatiku (časovače Štúdia a upozornení, dorábanie videí po reštarte) spúšťa len vydaná služba
       // oko-api — oko-dev nad tou istou DB by ju zdvojil (scheduler.js).
@@ -86,6 +97,7 @@ export function adminPlugin(env = process.env) {
       runtime.studio?.stop();
       runtime.alerts?.stop();
       runtime.stop();
+      void runtime.writer?.close(); // dokončí rozrobené zápisy a skončí; proces naň nečaká
       runtime.store.close();
       if (current === runtime) current = null;
       runtime = null;

@@ -33,7 +33,39 @@ const DRAFT_COLUMNS = `id, template, event_key, origin, title, text, original_te
         updated_at, approved_at, published_at, video, video_status, video_error, scheduled_at, scheduled_targets, retry_at, retry_n, video_seconds,
         (SELECT COUNT(*) FROM studio_images WHERE studio_images.draft_id = studio_drafts.id) AS extra_images`;
 
-export function openAdminStore(filename) {
+/** Krok databázy dlhší než toľko ms si úložisko zapamätá (takeSlowSteps) — volajúci ho vypíše do logu. */
+export const ADMIN_SLOW_STEP_MS = 250;
+/** Predvolený prah SQLite: po toľkých stranách vo WAL sa pri najbližšom zápise prenesú do databázy. */
+export const ADMIN_AUTO_CHECKPOINT_PAGES = 1000;
+
+/**
+ * Dotazy plánovača Štúdia (každých 10 min v hlavnom vlákne servera). Všetky musia vyjsť z indexu
+ * `studio_drafts_meta` — hlavný obrázok návrhu leží v riadku PRED stavom, časmi a videom, takže dotaz
+ * do tabuľky prejde pri každom riadku celý obrázok (ostrá databáza 2026-12-10: 369 návrhov, 95 MB;
+ * CPU profil ostrého servera: `studioExpiredVideos` zastavil hlavné vlákno na 3,4 s). Plány stráži
+ * `schedulerQueryPlans()` a test.
+ */
+const SCHEDULER_SQL = Object.freeze({
+  studioExpiredVideos: `SELECT id, video FROM studio_drafts WHERE video IS NOT NULL AND (
+      (status IN ('draft','discarded','failed') AND created_at < ?) OR (status = 'published' AND published_at < ?))`,
+  studioDue: `SELECT id FROM studio_drafts WHERE scheduled_at IS NOT NULL AND scheduled_at <= ? AND status IN ('approved','failed')
+      ORDER BY scheduled_at`,
+  studioRetryDue: `SELECT id FROM studio_drafts WHERE retry_at IS NOT NULL AND retry_at <= ? AND status IN ('approved','failed')
+      ORDER BY retry_at`,
+  // `+created_at`: bez plusu by triedenie zobralo index času a stav videa by sa čítal z tabuľky (cez obrázok).
+  // `rowid` drží pri rovnakom čase poradie vloženia, ako ho dával index času.
+  studioQueuedVideos: "SELECT id FROM studio_drafts WHERE video_status IN ('queued','rendering') ORDER BY +created_at, rowid",
+  studioPublishedSince: "SELECT COUNT(*) AS n FROM studio_drafts WHERE status = 'published' AND published_at >= ?",
+  studioPublishedSinceOrigin: "SELECT COUNT(*) AS n FROM studio_drafts WHERE status = 'published' AND published_at >= ? AND origin = ?",
+  studioCounts: `SELECT status, COUNT(*) AS n, SUM(scheduled_at IS NOT NULL AND status != 'published') AS scheduled,
+        SUM(video_status IN ('queued', 'rendering')) AS rendering FROM studio_drafts GROUP BY status`,
+});
+
+/**
+ * @param {string} filename cesta k SQLite alebo ':memory:'
+ * @param {{ slowStepMs?: number }} [options]
+ */
+export function openAdminStore(filename, { slowStepMs = ADMIN_SLOW_STEP_MS } = {}) {
   if (filename !== ':memory:') mkdirSync(path.dirname(filename), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(filename);
   db.exec(`
@@ -104,11 +136,33 @@ export function openAdminStore(filename) {
   -- Zdravie kariet lietadiel z prehliadačov (2026-10-05): koľko kontrol a koľko malo trasu / typ / dopravcu.
   CREATE TABLE IF NOT EXISTS card_health (hour INTEGER PRIMARY KEY, n INTEGER NOT NULL, route INTEGER NOT NULL,
     type INTEGER NOT NULL, airline INTEGER NOT NULL);`);
+  // Index pre plánovač Štúdia (2026-12-10) — všetky malé stĺpce, podľa ktorých plánovač vyberá, takže jeho
+  // dotazy (SCHEDULER_SQL) nesiahajú do tabuľky a nečítajú obrázky. Aditívne; prvé vytvorenie prejde tabuľku raz.
+  db.exec(`CREATE INDEX IF NOT EXISTS studio_drafts_meta ON studio_drafts(
+    status, created_at, published_at, scheduled_at, retry_at, video_status, origin, video, id)`);
   if (filename !== ':memory:' && process.platform !== 'win32') { try { chmodSync(filename, 0o600); } catch { /* ok */ } }
 
+  // Pomalé kroky (2026-12-10): CPU profil ostrého servera ukázal bloky 10–60 s VNÚTRI zápisu telemetrie
+  // (BEGIN alebo COMMIT) a hodinovej údržby. Ktorý krok SQLite stál, z profilu nevidno — úložisko si preto
+  // pamätá kroky dlhšie než `slowStepMs` a volajúci ich vypíše (takeSlowSteps).
+  let slowSteps = [];
+  const step = (label, fn) => {
+    const started = performance.now();
+    try { return fn(); } finally {
+      const ms = performance.now() - started;
+      if (ms >= slowStepMs) {
+        slowSteps.push({ step: label, ms: Math.round(ms) });
+        if (slowSteps.length > 24) slowSteps.shift();
+      }
+    }
+  };
   const tx = fn => {
-    db.exec('BEGIN IMMEDIATE');
-    try { const result = fn(); db.exec('COMMIT'); return result; } catch (error) { db.exec('ROLLBACK'); throw error; }
+    step('BEGIN', () => db.exec('BEGIN IMMEDIATE'));
+    try {
+      const result = step('zápis', fn);
+      step('COMMIT', () => db.exec('COMMIT'));
+      return result;
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
   };
   const upsertTraffic = db.prepare(`INSERT INTO traffic (hour, route, n, e4, e5, blocked, ms_sum, ms_max, bytes)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(hour, route) DO UPDATE SET n = n + excluded.n,
@@ -122,6 +176,25 @@ export function openAdminStore(filename) {
 
   return {
     close: () => db.close(),
+    /** Kroky dlhšie než `slowStepMs` od posledného volania (`[{ step, ms }]`); volaním sa zoznam vyprázdni. */
+    takeSlowSteps() { const out = slowSteps; slowSteps = []; return out; },
+    /**
+     * Automatický prenos WAL do databázy pri zápise tohto spojenia: počet strán, 0 = vypnutý. Prenos končí
+     * fsync-om; keď ho robí vedľajšie vlákno (storeWriter.js), hlavné vlákno ho má vypnutý a pri zápise len
+     * pripisuje do WAL.
+     */
+    setAutoCheckpoint(pages) { db.exec(`PRAGMA wal_autocheckpoint = ${Math.max(0, Math.trunc(Number(pages)) || 0)}`); },
+    /** Prenesie WAL do databázy, pokiaľ to čitatelia dovolia (PASSIVE — na nikoho nečaká). */
+    checkpoint() { step('prenos WAL', () => { db.prepare('PRAGMA wal_checkpoint(PASSIVE)').all(); }); },
+    /** Plány dotazov plánovača Štúdia (meno → text EXPLAIN QUERY PLAN) — stráži ich test, pozri SCHEDULER_SQL. */
+    schedulerQueryPlans() {
+      const out = {};
+      for (const [name, sql] of Object.entries(SCHEDULER_SQL)) {
+        const args = Array.from({ length: (sql.match(/\?/g) || []).length }, () => 0);
+        out[name] = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args).map(row => row.detail).join(' | ');
+      }
+      return out;
+    },
     /** Zapíše buffer z pamäte jednou transakciou. */
     flush({ traffic = [], pageviews = [], visitors = [], errors = [], samples = [], visits = [], cards = [] }) {
       if (!traffic.length && !pageviews.length && !visitors.length && !errors.length && !samples.length && !visits.length && !cards.length) return;
@@ -168,14 +241,16 @@ export function openAdminStore(filename) {
     prune(now) {
       const hour = Math.floor(now / 3600_000);
       const dayCut = new Date(now - RETENTION.pageviewDays * DAY_MS).toISOString().slice(0, 10);
-      db.prepare('DELETE FROM traffic WHERE hour < ?').run(hour - RETENTION.trafficDays * 24);
-      db.prepare('DELETE FROM pageviews WHERE day < ?').run(dayCut);
-      db.prepare('DELETE FROM errors WHERE last_at < ?').run(now - RETENTION.errorDays * DAY_MS);
-      db.prepare('DELETE FROM errors WHERE sig NOT IN (SELECT sig FROM errors ORDER BY last_at DESC LIMIT 2000)').run();
-      db.prepare('DELETE FROM feed_samples WHERE at < ?').run(now - RETENTION.sampleDays * DAY_MS);
-      db.prepare('DELETE FROM visit_log WHERE at < ?').run(now - RETENTION.visitLogDays * DAY_MS);
-      db.prepare('DELETE FROM live_history WHERE at < ?').run(now - 2 * DAY_MS);
-      db.prepare('DELETE FROM card_health WHERE hour < ?').run(Math.floor((now - 30 * DAY_MS) / 3600_000));
+      step('údržba: štatistiky', () => {
+        db.prepare('DELETE FROM traffic WHERE hour < ?').run(hour - RETENTION.trafficDays * 24);
+        db.prepare('DELETE FROM pageviews WHERE day < ?').run(dayCut);
+        db.prepare('DELETE FROM errors WHERE last_at < ?').run(now - RETENTION.errorDays * DAY_MS);
+        db.prepare('DELETE FROM errors WHERE sig NOT IN (SELECT sig FROM errors ORDER BY last_at DESC LIMIT 2000)').run();
+        db.prepare('DELETE FROM feed_samples WHERE at < ?').run(now - RETENTION.sampleDays * DAY_MS);
+        db.prepare('DELETE FROM visit_log WHERE at < ?').run(now - RETENTION.visitLogDays * DAY_MS);
+        db.prepare('DELETE FROM live_history WHERE at < ?').run(now - 2 * DAY_MS);
+        db.prepare('DELETE FROM card_health WHERE hour < ?').run(Math.floor((now - 30 * DAY_MS) / 3600_000));
+      });
       this.studioPrune(now);
     },
 
@@ -208,8 +283,7 @@ export function openAdminStore(filename) {
     /** Počty návrhov Štúdia podľa stavu (prehľad „čo horí"). */
     studioCounts() {
       const out = { draft: 0, approved: 0, failed: 0, scheduled: 0, rendering: 0 };
-      for (const row of db.prepare(`SELECT status, COUNT(*) AS n, SUM(scheduled_at IS NOT NULL AND status != 'published') AS scheduled,
-        SUM(video_status IN ('queued', 'rendering')) AS rendering FROM studio_drafts GROUP BY status`).all()) {
+      for (const row of db.prepare(SCHEDULER_SQL.studioCounts).all()) {
         if (row.status in out) out[row.status] = row.n;
         out.scheduled += row.scheduled || 0;
         out.rendering += row.rendering || 0;
@@ -307,8 +381,7 @@ export function openAdminStore(filename) {
       return [main, ...db.prepare('SELECT image FROM studio_images WHERE draft_id = ? ORDER BY idx').all(id).map(row => row.image)];
     },
     /** Návrhy s naplánovaným opakovaním zverejnenia, ktorých čas nastal. */
-    studioRetryDue: now => db.prepare(`SELECT id FROM studio_drafts WHERE retry_at IS NOT NULL AND retry_at <= ? AND status IN ('approved','failed')
-      ORDER BY retry_at`).all(now).map(row => row.id),
+    studioRetryDue: now => db.prepare(SCHEDULER_SQL.studioRetryDue).all(now).map(row => row.id),
     studioList(limit = 100) {
       return db.prepare(`SELECT ${DRAFT_COLUMNS} FROM studio_drafts ORDER BY created_at DESC LIMIT ?`).all(limit).map(studioRow);
     },
@@ -326,16 +399,14 @@ export function openAdminStore(filename) {
     /** Koľkokrát bola šablóna zverejnená bez úpravy textu (podmienka automatiky). */
     studioUnchangedCount: template => db.prepare(`SELECT COUNT(*) AS n FROM studio_drafts WHERE template = ? AND status = 'published'
       AND origin = 'auto' AND text = original_text`).get(template).n,
-    studioPublishedSince: (from, origin) => db.prepare(`SELECT COUNT(*) AS n FROM studio_drafts WHERE status = 'published'
-      AND published_at >= ?${origin ? ' AND origin = ?' : ''}`).get(...(origin ? [from, origin] : [from])).n,
+    studioPublishedSince: (from, origin) => (origin
+      ? db.prepare(SCHEDULER_SQL.studioPublishedSinceOrigin).get(from, origin)
+      : db.prepare(SCHEDULER_SQL.studioPublishedSince).get(from)).n,
     /** Staré zahodené a nezverejnené návrhy (aj s obrázkom) po 30 dňoch preč; zverejnené ostávajú bez obrázka po 90 dňoch. */
     /** Návrhy, ktorých video sa má zmazať z disku (staré, alebo zverejnené pred 90 dňami). */
-    studioExpiredVideos: now => db.prepare(`SELECT id, video FROM studio_drafts WHERE video IS NOT NULL AND (
-      (status IN ('draft','discarded','failed') AND created_at < ?) OR (status = 'published' AND published_at < ?))`)
-      .all(now - 30 * 86400_000, now - 90 * 86400_000),
+    studioExpiredVideos: now => db.prepare(SCHEDULER_SQL.studioExpiredVideos).all(now - 30 * 86400_000, now - 90 * 86400_000),
     /** Naplánované návrhy, ktorých čas už nastal (status approved + scheduled_at). */
-    studioDue: now => db.prepare(`SELECT id FROM studio_drafts WHERE scheduled_at IS NOT NULL AND scheduled_at <= ? AND status IN ('approved','failed')
-      ORDER BY scheduled_at`).all(now).map(row => row.id),
+    studioDue: now => db.prepare(SCHEDULER_SQL.studioDue).all(now).map(row => row.id),
     /** Zverejnené návrhy s ID príspevkov (pre štatistiky), najnovšie prvé. */
     studioPublished: (limit = 60) => db.prepare(`SELECT id, template, title, results, published_at FROM studio_drafts WHERE status = 'published'
       ORDER BY published_at DESC LIMIT ?`).all(limit).map(row => ({ id: row.id, template: row.template, title: row.title, publishedAt: row.published_at,
@@ -352,12 +423,12 @@ export function openAdminStore(filename) {
       }
       return out;
     },
-    studioQueuedVideos: () => db.prepare("SELECT id FROM studio_drafts WHERE video_status IN ('queued','rendering') ORDER BY created_at").all().map(row => row.id),
+    studioQueuedVideos: () => db.prepare(SCHEDULER_SQL.studioQueuedVideos).all().map(row => row.id),
     studioPrune(now) {
-      db.prepare(`DELETE FROM studio_drafts WHERE status IN ('draft','discarded','failed') AND created_at < ?`).run(now - 30 * 86400_000);
-      db.prepare('DELETE FROM studio_insights WHERE draft_id NOT IN (SELECT id FROM studio_drafts)').run();
-      db.prepare(`UPDATE studio_drafts SET image = NULL WHERE status = 'published' AND published_at < ?`).run(now - 90 * 86400_000);
-      db.prepare('DELETE FROM studio_images WHERE draft_id NOT IN (SELECT id FROM studio_drafts WHERE image IS NOT NULL)').run();
+      step('údržba: staré návrhy', () => db.prepare(`DELETE FROM studio_drafts WHERE status IN ('draft','discarded','failed') AND created_at < ?`).run(now - 30 * 86400_000));
+      step('údržba: štatistiky príspevkov', () => db.prepare('DELETE FROM studio_insights WHERE draft_id NOT IN (SELECT id FROM studio_drafts)').run());
+      step('údržba: obrázky po 90 dňoch', () => db.prepare(`UPDATE studio_drafts SET image = NULL WHERE status = 'published' AND published_at < ?`).run(now - 90 * 86400_000));
+      step('údržba: snímky karuselu', () => db.prepare('DELETE FROM studio_images WHERE draft_id NOT IN (SELECT id FROM studio_drafts WHERE image IS NOT NULL)').run());
     },
     /** Konzistentná kópia databázy (bez zastavenia servera). */
     backupTo(file) { db.exec(`VACUUM INTO '${String(file).replaceAll("'", "''")}'`); },

@@ -116,8 +116,10 @@ export function clientIp(req) {
  * @param {string[]} [options.ownHosts] vlastné domény (referer z nich = priamo)
  * @param {string[]} [options.secrets] hodnoty na redakciu
  * @param {() => number|null} [options.port] port servera pre vzorkovanie statusov
+ * @param {ReturnType<import('./storeWriter.js').openAdminStoreWriter>|null} [options.writer] zapisovacie vlákno
+ *   pre pravidelné zápisy (`tick`); bez neho zapisuje hlavné vlákno
  */
-export function createAdminRuntime({ store, now = Date.now, ownHosts = [], secrets = [], port = () => null,
+export function createAdminRuntime({ store, writer = null, now = Date.now, ownHosts = [], secrets = [], port = () => null,
   fetchStatus = loopbackStatus, timers = true } = {}) {
   // buffre do ďalšieho flushu
   let traffic = new Map();
@@ -201,18 +203,56 @@ export function createAdminRuntime({ store, now = Date.now, ownHosts = [], secre
     return caps.counts.get(id) || 0;
   }
 
-  function flush() {
+  function takeBatch() {
     const batch = { traffic: [...traffic.values()], pageviews: [...pageviews.values()],
       visitors: [...visitors.values()], errors: [...errors.values()], samples, visits: [...visitLog.values()], cards: [...cards.values()] };
     traffic = new Map(); pageviews = new Map(); visitors = new Map(); errors = new Map(); samples = []; visitLog = new Map(); cards = new Map();
-    try { store.flush(batch); } catch (error) { originalConsole.warn?.('[admin] telemetry flush failed:', error?.message); }
+    return batch;
+  }
+  const batchEmpty = batch => Object.values(batch).every(rows => !rows.length);
+  /** Pomalé kroky databázy v HLAVNOM vlákne do logu (server pri nich stál) — pozri store.takeSlowSteps. */
+  function reportSlowSteps(what) {
+    const steps = store.takeSlowSteps?.() || [];
+    if (!steps.length) return;
+    // console.log, nie warn: warn zachytáva admin do zoznamu chýb a tento riadok je meranie, nie chyba.
+    console.log(`[admin] pomalá databáza v hlavnom vlákne (server stál): ${what} — ${steps.map(s => `${s.step} ${s.ms} ms`).join(', ')}`);
+  }
+  /**
+   * Zápis telemetrie HNEĎ a v hlavnom vlákne — admin po ňom číta čerstvé dáta, vypínanie ním končí.
+   * Pravidelný zápis ide cez `tick()` a zapisovacie vlákno (storeWriter.js).
+   */
+  function flush() {
+    const batch = takeBatch();
+    try { store.flush(batch); } catch (error) {
+      // Zamknutá databáza (zapisuje vlákno alebo druhý proces): dáta nezahodiť, nech ich zapíše vlákno.
+      if (!(writer?.active() && writer.flush(batch))) originalConsole.warn?.('[admin] telemetry flush failed:', error?.message);
+    }
+    reportSlowSteps('zápis telemetrie');
   }
   let lastMaintenance = 0;
   function maintenance() {
     const time = now();
     if (time - lastMaintenance < 3600_000) return;
     lastMaintenance = time;
+    if (writer?.active() && writer.maintenance(localDay(time), time)) return;
     try { store.rollup(localDay(time)); store.prune(time); } catch { /* ďalší pokus o hodinu */ }
+    reportSlowSteps('hodinová údržba');
+  }
+  /**
+   * Minútový takt (2026-12-10): zápis telemetrie, hodinová údržba, vzorka „naživo" a prenos WAL. So zapisovacím
+   * vláknom hlavné vlákno dáta len odovzdá — CPU profil ostrého servera ukázal v týchto zápisoch bloky 10–60 s.
+   * Bez vlákna (testy, `:memory:`, výpadok vlákna) všetko zapíše samo ako doteraz.
+   */
+  function tick() {
+    if (writer?.active()) {
+      const batch = takeBatch();
+      if (!batchEmpty(batch)) writer.flush(batch);
+      maintenance();
+      sampleLive();
+      writer.checkpoint();
+      return;
+    }
+    flush(); maintenance(); sampleLive();
   }
 
   async function sampleFeeds() {
@@ -390,7 +430,10 @@ export function createAdminRuntime({ store, now = Date.now, ownHosts = [], secre
     return live.size;
   }
   function sampleLive() {
-    try { store.addLiveSample(now(), liveCount()); } catch { /* ďalšia vzorka o minútu */ }
+    const at = now();
+    const n = liveCount();
+    if (writer?.active() && writer.liveSample(at, n)) return;
+    try { store.addLiveSample(at, n); } catch { /* ďalšia vzorka o minútu */ }
   }
   /** Snímka pre záložku Naživo: body na mapu, posledné zobrazenia, krivka za 2 h. */
   function liveSnapshot() {
@@ -413,7 +456,7 @@ export function createAdminRuntime({ store, now = Date.now, ownHosts = [], secre
   function start() {
     installConsoleCapture();
     if (!timers || flushTimer) return;
-    flushTimer = setInterval(() => { flush(); maintenance(); sampleLive(); }, FLUSH_MS);
+    flushTimer = setInterval(tick, FLUSH_MS);
     flushTimer.unref?.();
     sampleTimer = setInterval(() => { void sampleFeeds().catch(() => {}); }, SAMPLE_MS);
     sampleTimer.unref?.();
@@ -427,7 +470,7 @@ export function createAdminRuntime({ store, now = Date.now, ownHosts = [], secre
   }
 
   return {
-    middleware, handlePublic, recordError, flush, maintenance, sampleFeeds, start, stop, notice,
+    middleware, handlePublic, recordError, flush, maintenance, tick, sampleFeeds, start, stop, notice,
     store, feedSetting,
     liveVisitors: liveCount,
     liveSnapshot,
