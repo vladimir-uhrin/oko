@@ -5,9 +5,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
-import { smoothDbzColor, laeaForward, operaBounds, operaCandidateTimes, operaFileUrl, operaGrid, parseLaeaProjdef, reprojectOpera } from './operaRadar.js';
+import { smoothDbzColor, laeaForward, operaBounds, operaCandidateTimes, operaFileUrl, operaGrid, parseLaeaProjdef, reprojectOpera, OPERA_BASE, OPERA_BACKUP_BASE, OPERA_BASES } from './operaRadar.js';
 import { encodePngRgba } from './operaRadarWorker.js';
-import { createOperaRadarService, OPERA_CHECK_EVERY_MS } from './operaRadarService.js';
+import { createOperaRadarService, OPERA_CHECK_EVERY_MS, OPERA_OUTAGE_LOG_EVERY_MS } from './operaRadarService.js';
 import { createOperaRadarLayer, OPERA_RADAR_LAYER_ID } from './operaRadarLayer.js';
 
 // `where` skutočného kompozitu OPERA 2026-10-08 19:30 UTC (ODIM /where).
@@ -18,9 +18,14 @@ const WHERE = {
   UR_lon: 57.8119647501499, UR_lat: 67.6210371071631, LR_lon: 29.421038635578, LR_lat: 31.987650276733,
 };
 
-test('adresa súboru a kandidátske časy po 10 min', () => {
+test('adresa súboru a kandidátske časy po 10 min; zdroje ORD od 2026-12-08 (EUMETSAT, záloha ECMWF)', () => {
   const { url, iso } = operaFileUrl(Date.parse('2026-10-08T19:37:12Z'));
-  assert.equal(url, 'https://s3.waw3-1.cloudferro.com/openradar-24h/2026/10/08/OPERA/COMP/OPERA@20261008T1930@0@DBZH.h5');
+  assert.equal(url, 'https://s3.r1.cloud.eumetsat.int/openradar-24h/2026/10/08/OPERA/COMP/OPERA@20261008T1930@0@DBZH.h5');
+  assert.equal(operaFileUrl(Date.parse('2026-10-08T19:37:12Z'), 'DBZH', OPERA_BACKUP_BASE).url,
+    'https://object-store.os-api.cci1.ecmwf.int/openradar-24h-backup/2026/10/08/OPERA/COMP/OPERA@20261008T1930@0@DBZH.h5');
+  assert.deepEqual([...OPERA_BASES], [OPERA_BASE, OPERA_BACKUP_BASE]);
+  // CloudFerro (openradar-24h aj openradar-archive) je od výpadku MeteoGate 11. 11. 2026 prázdne — radar stál mesiac.
+  assert.ok(OPERA_BASES.every((b) => !b.includes('cloudferro')));
   assert.equal(iso, '2026-10-08T19:30:00.000Z');
   const c = operaCandidateTimes(Date.parse('2026-10-08T19:44:00Z'), 3);
   assert.deepEqual(c.map((t) => new Date(t).toISOString().slice(11, 16)), ['19:30', '19:20', '19:10']);
@@ -162,7 +167,7 @@ test('studený štart: odpoveď stačí po PRVEJ snímke, zvyšok kruhu sa dopln
   assert.equal(svc.meta().frames.length, 1, 'prvá snímka je hneď k dispozícii');
   release();
   await svc.ensureFresh();
-  const empty = createOperaRadarService({ fetchBuffer: async () => ({ status: 404 }), decode: async () => ({}), now: () => now.t });
+  const empty = createOperaRadarService({ fetchBuffer: async () => ({ status: 404 }), decode: async () => ({}), now: () => now.t, log: () => {} });
   assert.equal(await empty.whenAnyFrame(), true);
   assert.equal(empty.meta(), null);
   assert.equal(await Promise.race([empty.whenAnyFrame(), new Promise((r) => setTimeout(() => r('visí'), 200))]), true, 'po nedávnom neúspechu sa nečaká naveky');
@@ -185,4 +190,84 @@ test('mobil / slabšie zariadenie: len posledných 6 snímok radaru Európy', as
   assert.equal(await layer.update(), true);
   assert.equal(made.length, 6, 'načítaných len 6 snímok');
   layer.destroy();
+});
+
+test('hlavné úložisko nemá snímku: vezme sa zo zálohy ECMWF a ďalšie dopyty idú najprv tam (2026-12-11)', async () => {
+  const now = { t: Date.parse('2026-12-11T22:44:00Z') };
+  const fetched = [];
+  const svc = createOperaRadarService({
+    fetchBuffer: async (url) => { fetched.push(url); return url.startsWith(OPERA_BACKUP_BASE) ? { status: 200, buffer: new ArrayBuffer(8) } : { status: 404 }; },
+    decode: async () => ({ png: Buffer.from('p'), bounds: {}, echoPixels: 1 }),
+    now: () => now.t,
+    ringSize: 3,
+    log: () => {},
+  });
+  await svc.ensureFresh();
+  assert.deepEqual(svc.meta().frames.map((f) => f.iso.slice(11, 16)), ['22:10', '22:20', '22:30']);
+  assert.equal(svc.meta().stale, false);
+  assert.equal(svc.stats().source, OPERA_BACKUP_BASE);
+  assert.equal(svc.stats().lastError, null);
+  assert.ok(fetched[0].startsWith(OPERA_BASE) && fetched[1].startsWith(OPERA_BACKUP_BASE), 'najprv hlavné (404), potom záloha');
+  assert.equal(fetched.length, 4, 'po úspechu zálohy sa hlavné nepýta pri každej snímke');
+  assert.ok(fetched.slice(2).every((u) => u.startsWith(OPERA_BACKUP_BASE)));
+});
+
+test('sieťová chyba jedného zdroja nezastaví obnovu, keď druhý odpovie', async () => {
+  const now = { t: Date.parse('2026-12-11T22:44:00Z') };
+  const svc = createOperaRadarService({
+    fetchBuffer: async (url) => { if (url.startsWith(OPERA_BASE)) throw new Error('ECONNRESET'); return { status: 200, buffer: new ArrayBuffer(8) }; },
+    decode: async () => ({ png: Buffer.from('p'), bounds: {}, echoPixels: 1 }),
+    now: () => now.t,
+    ringSize: 2,
+    log: () => {},
+  });
+  await svc.ensureFresh();
+  assert.equal(svc.meta().frames.length, 2);
+  assert.equal(svc.stats().lastError, null);
+  const down = createOperaRadarService({ fetchBuffer: async () => { throw new Error('ENOTFOUND'); }, decode: async () => ({}), now: () => now.t, log: () => {} });
+  await down.ensureFresh();
+  assert.match(down.stats().lastError, /ENOTFOUND/, 'oba zdroje nedostupné = chyba, nie „snímka ešte nie je"');
+});
+
+test('po výpadku: mesiac staré snímky z disku vypadnú, kruh sa doplní čerstvými (2026-12-11)', async () => {
+  const now = { t: Date.parse('2026-12-11T22:44:00Z') };
+  const old = ['2026-11-11T19:50:00.000Z', '2026-11-11T20:00:00.000Z', '2026-11-11T20:10:00.000Z'].map((iso) => ({ iso, png: Buffer.from('o'), bounds: {}, echoPixels: 1 }));
+  const saved = [];
+  const svc = createOperaRadarService({
+    fetchBuffer: async () => ({ status: 200, buffer: new ArrayBuffer(8) }),
+    decode: async () => ({ png: Buffer.from('n'), bounds: {}, echoPixels: 2 }),
+    store: { load: async () => old, save: async (frame, ring) => { saved.push(ring.map((x) => x.iso)); } },
+    now: () => now.t,
+    ringSize: 3,
+    log: () => {},
+  });
+  await svc.ensureFresh();
+  assert.deepEqual(svc.meta().frames.map((f) => f.iso), ['2026-12-11T22:10:00.000Z', '2026-12-11T22:20:00.000Z', '2026-12-11T22:30:00.000Z']);
+  assert.equal(svc.meta().stale, false);
+  assert.deepEqual(saved[0], ['2026-12-11T22:30:00.000Z'], 'už prvý zápis kruhu na disk je bez starých snímok');
+});
+
+test('tichý výpadok: žiadny zdroj nemá novú snímku → lastError a log raz za hodinu, stará snímka ostane ako stale', async () => {
+  const now = { t: Date.parse('2026-12-11T22:44:00Z') };
+  const logs = [];
+  const svc = createOperaRadarService({
+    fetchBuffer: async () => ({ status: 404 }),
+    decode: async () => ({}),
+    store: { load: async () => [{ iso: '2026-11-11T20:10:00.000Z', png: Buffer.from('o'), bounds: {}, echoPixels: 1 }], save: async () => {} },
+    now: () => now.t,
+    ringSize: 3,
+    log: (m) => logs.push(m),
+  });
+  await svc.ensureFresh();
+  assert.equal(svc.meta().stale, true);
+  assert.match(svc.stats().lastError, /^OPERA: no new composite at s3\.r1\.cloud\.eumetsat\.int, object-store\.os-api\.cci1\.ecmwf\.int since 2026-11-11T20:10/);
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /^\[opera-radar\] OPERA: no new composite/);
+  now.t += OPERA_CHECK_EVERY_MS + 1;
+  await svc.ensureFresh();
+  assert.equal(logs.length, 1, 'do hodiny sa log neopakuje');
+  assert.ok(svc.stats().lastError, 'stav ostáva v stats pre /health');
+  now.t += OPERA_OUTAGE_LOG_EVERY_MS;
+  await svc.ensureFresh();
+  assert.equal(logs.length, 2, 'po hodine znova');
 });

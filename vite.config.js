@@ -12133,7 +12133,7 @@ const _shmuStationsRateLimiter = makeRateLimiter({ windowMs: 60_000, max: 30, gl
 /**
  * Zrážkový radar Európy — kompozit EUMETNET OPERA (2026-10-08): GET /api/opera/radar → meta v tvare radaru SHMÚ,
  * GET /api/opera/radar/frame/<iso>.png → snímka (immutable). Verejné úložisko MeteoGate Open Radar Data bez kľúča
- * (CC BY 4.0); dekódovanie ODIM + prepočet LAEA vo vlákne (src/data/operaRadarWorker.js), kruh 12 snímok
+ * (CC BY 4.0) — od 2026-12-11 hlavné EUMETSAT + záloha ECMWF (src/data/operaRadar.js OPERA_BASES); dekódovanie ODIM + prepočet LAEA vo vlákne (src/data/operaRadarWorker.js), kruh 12 snímok
  * (2 h) v pamäti aj na disku .gev-cache/opera-radar-v3, nová snímka najviac raz za 10 min (src/data/operaRadarService.js).
  */
 const _operaRadarRateLimiter = makeRateLimiter({ windowMs: 60_000, max: 60, globalMax: 600 });
@@ -12183,7 +12183,9 @@ function operaRadarProxy() {
         if (subPath === '/health') {
           // Stráženie (admin): vzorka každých 10 min zároveň drží radar čerstvý aj bez návštevníkov.
           const h = radarHealth(service.meta()?.iso || null);
-          return sendJson(h.ok ? 200 : 503, h);
+          // 2026-12-11: pri výpadku aj príčina („no new composite at <zdroje> since …"), nielen vek snímky.
+          const detail = h.ok ? null : service.stats().lastError;
+          return sendJson(h.ok ? 200 : 503, detail ? { ...h, detail } : h);
         }
         if (subPath.startsWith('/frame/') && subPath.endsWith('.png')) {
           const frame = service.frame(decodeURIComponent(subPath.slice('/frame/'.length, -'.png'.length)));

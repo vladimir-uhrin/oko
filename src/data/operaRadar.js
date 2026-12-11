@@ -4,13 +4,21 @@
 // (lon/lat) mriežky pre obdĺžnik na glóbuse, farbenie dBZ rovnakou paletou ako radar SHMÚ.
 //
 // Zdroj: verejné úložisko MeteoGate / Open Radar Data, bez kľúča, CC BY 4.0 (licencia je priamo v súbore):
-//   https://s3.waw3-1.cloudferro.com/openradar-24h/YYYY/MM/DD/OPERA/COMP/OPERA@YYYYMMDDTHHMM@0@DBZH.h5
+//   <základ>/YYYY/MM/DD/OPERA/COMP/OPERA@YYYYMMDDTHHMM@0@DBZH.h5
+// 2026-12-11: pôvodné úložisko s3.waw3-1.cloudferro.com/openradar-24h je od výpadku MeteoGate 11. 11. 2026 prázdne
+// (aj openradar-archive končí 11. 11. 20:10 UTC) — radar OKO stál mesiac na tej istej snímke. EUMETNET (dokumentácia
+// ORD, oznámenie 12. 11., doplnené 8. 12.): od 8. 12. 2026 nová hlavná adresa EUMETSAT, záloha na ECMWF trvalo.
 // ODIM HDF5, „OPERA CIRRUS maximum reflectivity composite", 3800 × 4400 px po 1 km, každých 10 min (overené
 // 2026-10-08: posledný súbor ~15 min za reálnym časom, ~3,4 MB).
 
 import { ZMAX_DBZ_PALETTE, ZMAX_MIN_DISPLAY_DBZ, softenRgba } from './shmuRadarGrid.js';
 
-export const OPERA_BASE = 'https://s3.waw3-1.cloudferro.com/openradar-24h';
+/** Hlavné 24 h úložisko ORD od 2026-12-08 (EUMETSAT). */
+export const OPERA_BASE = 'https://s3.r1.cloud.eumetsat.int/openradar-24h';
+/** Záloha ORD na ECMWF („users may also continue to use the dedicated backup environment"). */
+export const OPERA_BACKUP_BASE = 'https://object-store.os-api.cci1.ecmwf.int/openradar-24h-backup';
+/** Poradie zdrojov; služba pýta najprv ten, ktorý naposledy dal snímku. */
+export const OPERA_BASES = Object.freeze([OPERA_BASE, OPERA_BACKUP_BASE]);
 export const OPERA_STEP_MIN = 10;
 /**
  * Výstupná zemepisná mriežka (stupne/px): ~3,5 km — prehľad Európy; detail SR dáva radar SHMÚ. 2026-10-09: z 0,025°
@@ -19,8 +27,8 @@ export const OPERA_STEP_MIN = 10;
  */
 export const OPERA_OUT_DEG = 0.035;
 
-/** Adresa súboru kompozitu pre čas (UTC, zaokrúhlený nadol na 10 min). Pure. */
-export function operaFileUrl(ms, quantity = 'DBZH') {
+/** Adresa súboru kompozitu pre čas (UTC, zaokrúhlený nadol na 10 min) v danom úložisku. Pure. */
+export function operaFileUrl(ms, quantity = 'DBZH', base = OPERA_BASE) {
   const step = OPERA_STEP_MIN * 60_000;
   const d = new Date(Math.floor(ms / step) * step);
   const p = (n) => String(n).padStart(2, '0');
@@ -28,7 +36,7 @@ export function operaFileUrl(ms, quantity = 'DBZH') {
   const mo = p(d.getUTCMonth() + 1);
   const da = p(d.getUTCDate());
   const stamp = `${y}${mo}${da}T${p(d.getUTCHours())}${p(d.getUTCMinutes())}`;
-  return { url: `${OPERA_BASE}/${y}/${mo}/${da}/OPERA/COMP/OPERA@${stamp}@0@${quantity}.h5`, iso: d.toISOString() };
+  return { url: `${base}/${y}/${mo}/${da}/OPERA/COMP/OPERA@${stamp}@0@${quantity}.h5`, iso: d.toISOString() };
 }
 
 /** Kandidátske časy od najnovšieho dozadu (oneskorenie zdroja ~15 min). Pure. */
