@@ -20,7 +20,7 @@ import { createIncidentCards } from './gulfIncidentCards.js';
 import { createSceneRevealGate } from './sceneRevealGate.js';
 import { createMapScaleBar } from './mapScaleBar.js';
 import { createConflictBulletin } from './conflictBulletin.js';
-import { alignFrontSceneRect, applyFrontScene, frontRealignStep, frontSceneById, frontSceneFraming, frontSceneLabel, listFrontScenes } from './ukraineFrontScenes.js';
+import { alignFrontSceneRect, applyFrontScene, frontOverviewFraming, frontOverviewRefitStep, frontRealignStep, frontSceneById, frontSceneFraming, frontSceneLabel, listFrontScenes } from './ukraineFrontScenes.js';
 import { MIDEAST_BULLETIN_REGIONS, applyMideastTheatre, listMideastTheatres, theatreById, theatreFraming, theatreLabel } from './data/mideastTheatres.js';
 import { createMideastPanel } from './mideastPanel.js';
 import { createMideastControl } from './mideastControlLayer.js';
@@ -50,7 +50,7 @@ import { pickPlaceSide } from './data/ukraineBase.js';
 import { createUkraineReportLayer } from './data/ukraineReportLayer.js';
 import { createUkrainePanel } from './ukrainePanel.js';
 import { createUkraineDirectionCard } from './ukraineDirectionCard.js';
-import { createUkraineEventsLayer } from './ukraineEventsLayer.js';
+import { CARD_OBSTACLE_SELECTOR, createUkraineEventsLayer, obstacleBoxes, obstacleSignature } from './ukraineEventsLayer.js';
 import { createUkraineControlLayer } from './ukraineControlLayer.js';
 import { createUkraineAreasLayer } from './data/ukraineAreasLayer.js';
 import { createUkraineDeepStateLayer } from './ukraineDeepStateLayer.js';
@@ -372,10 +372,71 @@ export function initConflictScenes(deps) {
   // `?front=<smer>`), dorovná sa po jej príchode — len ak s mapou medzitým nikto nehýbal.
   let frontFlight = null; // { sceneId, framing, aligned, flying, cancelled, until }
   const frontContactPoint = (lon, lat) => window.__godsEyeView.ukraineDeepState?.nearestContactPoint?.(lon, lat) ?? null;
-  function flyFrontFraming(scene, duration) {
+  const cameraPose = () => {
+    try { const c = viewer.camera.positionCartographic; return { lon: Cesium.Math.toDegrees(c.longitude), lat: Cesium.Math.toDegrees(c.latitude), heightM: c.height }; } catch { return null; }
+  };
+  // Celý front (2026-12-12): prehľad sa rámuje do voľnej plochy medzi panelmi
+  // (frontOverviewFraming), predtým juh frontu ležal pod časovou osou. Panely KARTY
+  // odkryje brána priblíženia až počas preletu a časová os po načítaní zmení výšku,
+  // preto sa plocha premeriava, kým let beží alebo kamera stojí, kam ju prehľad
+  // poslal (najviac OVERVIEW_WATCH_MS). Hlasový panel je priehľadný, mierka
+  // a atribúcia sú tenké riadky: mapu nezakrývajú.
+  const OVERVIEW_IGNORE = new Set(['#command-dock', '.oko-scale', '#cesium-credits .cesium-widget-credits']);
+  const OVERVIEW_OBSTACLES = CARD_OBSTACLE_SELECTOR.split(', ').filter((s) => !OVERVIEW_IGNORE.has(s)).join(', ');
+  const OVERVIEW_WATCH_MS = 15_000;
+  const OVERVIEW_TICK_MS = 500;
+  let overviewTimer = null;
+  let overviewKey = '';
+  const overviewShown = (n) => {
+    try { return typeof n.checkVisibility === 'function' ? n.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : true; } catch { return true; }
+  };
+  function measureOverview() {
+    const container = viewer?.container;
+    if (!container?.getBoundingClientRect) return null;
+    const r = container.getBoundingClientRect();
+    const viewport = { w: r.width, h: r.height };
+    let rects = [];
+    try {
+      rects = [...(container.ownerDocument || document).querySelectorAll(OVERVIEW_OBSTACLES)]
+        .filter((n) => !n.closest?.('[hidden]') && !container.contains?.(n) && overviewShown(n))
+        .map((n) => n.getBoundingClientRect());
+    } catch { rects = []; }
+    const obstacles = obstacleBoxes(rects, { left: r.left, top: r.top }, viewport);
+    return { viewport, obstacles, key: `${Math.round(r.width)}x${Math.round(r.height)}|${obstacleSignature(obstacles)}` };
+  }
+  function overviewFraming(scene, m = measureOverview()) {
+    let fovDeg = 60;
+    try { const fov = viewer.camera.frustum.fov; if (Number.isFinite(fov)) fovDeg = Cesium.Math.toDegrees(fov); } catch { /* */ }
+    let framing = null;
+    try { framing = m ? frontOverviewFraming({ width: m.viewport.w, height: m.viewport.h, obstacles: m.obstacles, fovDeg }) : null; } catch { framing = null; }
+    return framing || frontSceneFraming(scene.rectDegrees, { overview: true });
+  }
+  function stopOverviewWatch() {
+    if (overviewTimer) clearInterval(overviewTimer);
+    overviewTimer = null;
+  }
+  function refitOverview(flight, scene, since) {
+    if (frontFlight !== flight || activeFrontScene !== scene || Date.now() - since > OVERVIEW_WATCH_MS) { stopOverviewWatch(); return; }
+    const m = measureOverview();
+    // Rovnaké prekážky = rovnaký rámec; počíta sa len po zmene rozloženia.
+    const next = m && m.key !== overviewKey ? overviewFraming(scene, m) : null;
+    const step = frontOverviewRefitStep(flight, next, cameraPose());
+    if (step === 'stop') { stopOverviewWatch(); return; }
+    if (m) overviewKey = m.key;
+    if (step === 'fly') flyFrontFraming(scene, Math.max(1.2, (flight.until - Date.now()) / 1000), { watchSince: since, measured: m });
+  }
+  function flyFrontFraming(scene, duration, { watchSince = Date.now(), measured = null } = {}) {
+    stopOverviewWatch();
     const fit = alignFrontSceneRect(scene, frontContactPoint);
-    // Smer sa otvára v KARTE (runFrontScene) → výrez zhora a bližšie ako mapa Rybar.
-    const framing = frontSceneFraming(fit.rectDegrees || scene.rectDegrees, { overview: Boolean(scene.overview), karta: !scene.overview });
+    let framing;
+    if (scene.overview) {
+      const m = measured || measureOverview();
+      overviewKey = m?.key || '';
+      framing = overviewFraming(scene, m);
+    } else {
+      // Smer sa otvára v KARTE (runFrontScene) → výrez zhora a bližšie ako mapa Rybar.
+      framing = frontSceneFraming(fit.rectDegrees || scene.rectDegrees, { overview: false, karta: true });
+    }
     const flight = { sceneId: scene.id, framing, aligned: fit.aligned || Boolean(scene.overview), flying: true, cancelled: false, until: Date.now() + duration * 1000 };
     frontFlight = flight;
     viewer.camera.flyTo({
@@ -385,13 +446,13 @@ export function initConflictScenes(deps) {
       complete: () => { flight.flying = false; },
       cancel: () => { flight.flying = false; flight.cancelled = true; },
     });
+    if (scene.overview) overviewTimer = setInterval(() => refitOverview(flight, scene, watchSince), OVERVIEW_TICK_MS);
   }
   function realignFrontFraming() {
     const f = frontFlight;
     const scene = activeFrontScene;
     if (!f || !scene || scene.id !== f.sceneId || !viewer?.camera?.flyTo) return;
-    let camera = null;
-    try { const c = viewer.camera.positionCartographic; camera = { lon: Cesium.Math.toDegrees(c.longitude), lat: Cesium.Math.toDegrees(c.latitude), heightM: c.height }; } catch { /* */ }
+    const camera = cameraPose();
     const step = frontRealignStep(f, { hasLine: Boolean(frontContactPoint(scene.center.lon, scene.center.lat)), camera });
     if (step === 'none' || step === 'wait') return;
     f.aligned = true; // dorovnáva sa najviac raz

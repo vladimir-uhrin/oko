@@ -288,6 +288,181 @@ export function frontRealignStep(flight, { hasLine = false, camera = null } = {}
   return frontFramingUnmoved(flight.framing, camera) ? 'fly' : 'skip';
 }
 
+// ── Celý front: rámec do voľnej plochy medzi panelmi ─────────────────────────
+// 2026-12-12 (vlastník: „Áno, oprav"): prehľad stál o 1,4° severnejšie, než je stred
+// rámca (odstup kamery 0,18 rozpätia pri sklone −72°, os pohľadu dopadla až
+// k Charkovu). Juh frontu, Záporožie a Cherson, ležal pod časovou osou a na
+// telefóne bol sever aj pod titulkom KARTY. Prehľad preto zarámuje úseky všetkých
+// smerov do voľnej plochy obrazovky, ktorú nezakrýva žiadny panel.
+
+/** Úseky všetkých smerov spolu [W, S, E, N] — prehľad ukazuje celú líniu, nie Krym a Rusko za ňou. */
+export const FRONT_OVERVIEW_FOCUS = Object.freeze(FRONT_SCENES.filter((s) => !s.overview).reduce(
+  (acc, s) => [Math.min(acc[0], s.rectDegrees[0]), Math.min(acc[1], s.rectDegrees[1]), Math.max(acc[2], s.rectDegrees[2]), Math.max(acc[3], s.rectDegrees[3])],
+  [Infinity, Infinity, -Infinity, -Infinity],
+));
+export const FRONT_OVERVIEW_PITCH_DEG = -72;
+/**
+ * Strop výšky prehľadu: brána priblíženia (sceneRevealGate, 1,5 mil. m od stredu scény)
+ * by vyššie schovala body, kartičky aj panely KARTY. Pri 1,3 mil. m a odstupe kamery
+ * na juh je vzdialenosť od stredu ≈ 1,39 mil. m. Malé telefóny narazia na strop skôr:
+ * stred frontu ostane vo voľnej ploche a okraje môžu siahať pod panely.
+ */
+export const FRONT_OVERVIEW_MAX_HEIGHT_M = 1_300_000;
+const EARTH_R_M = 6_371_000;
+const M_PER_DEG = 111_320;
+
+/**
+ * Voľná plocha obrazovky: obdĺžnik bez prekážok (panelov), do ktorého sa zmestí rámec
+ * s pomerom strán `aspect` (šírka/výška) najväčší; pri zhode väčšia plocha. Hrany sa
+ * skúšajú len na okrajoch okna a prekážok (s odstupom `gap`). Bez miesta null. Pure.
+ * @param {{w: number, h: number}} viewport
+ * @param {ReadonlyArray<{x: number, y: number, w: number, h: number}>} obstacles súradnice okna (px)
+ * @param {{aspect?: number, gap?: number}} [o]
+ * @returns {{x: number, y: number, w: number, h: number}|null}
+ */
+export function frontFreeBox(viewport, obstacles = [], { aspect = 1, gap = 8 } = {}) {
+  const W = viewport?.w; const H = viewport?.h;
+  if (!(W > 0) || !(H > 0) || !(aspect > 0)) return null;
+  const list = (obstacles || [])
+    .filter((o) => o && [o.x, o.y, o.w, o.h].every(Number.isFinite) && o.w > 0 && o.h > 0)
+    .map((o) => ({ x0: o.x - gap, y0: o.y - gap, x1: o.x + o.w + gap, y1: o.y + o.h + gap }));
+  const edges = (lo, hi, starts, ends) => ({
+    from: [lo, ...starts.filter((v) => v > lo && v < hi)],
+    to: [hi, ...ends.filter((v) => v > lo && v < hi)],
+  });
+  const xs = edges(0, W, list.map((o) => o.x1), list.map((o) => o.x0));
+  const ys = edges(0, H, list.map((o) => o.y1), list.map((o) => o.y0));
+  let best = null; let bestFit = 0; let bestArea = 0;
+  for (const x0 of xs.from) {
+    for (const x1 of xs.to) {
+      if (x1 <= x0 || (x1 - x0) / aspect < bestFit) continue;
+      const column = list.filter((o) => o.x0 < x1 && o.x1 > x0);
+      for (const y0 of ys.from) {
+        for (const y1 of ys.to) {
+          if (y1 <= y0) continue;
+          const fit = Math.min((x1 - x0) / aspect, y1 - y0);
+          const area = (x1 - x0) * (y1 - y0);
+          if (fit < bestFit || (fit === bestFit && area <= bestArea)) continue;
+          if (column.some((o) => o.y0 < y1 && o.y1 > y0)) continue;
+          best = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }; bestFit = fit; bestArea = area;
+        }
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Bod na zemi → pixel okna pre kameru s headingom 0 (sever hore) a sklonom `pitchDeg`.
+ * Dotyková rovina v mieste kamery + pokles zakrivenia Zeme; `fovDeg` ako Cesium
+ * PerspectiveFrustum.fov (vodorovné pri šírke > výške, inak zvislé). Za kamerou null. Pure.
+ */
+export function frontProjectGround(lon, lat, cam, { width, height, fovDeg = 60 } = {}) {
+  const x = (lon - cam.lon) * M_PER_DEG * Math.cos((lat * Math.PI) / 180);
+  const y = (lat - cam.lat) * M_PER_DEG;
+  const below = cam.heightM + (x * x + y * y) / (2 * EARTH_R_M);
+  const tilt = ((90 + cam.pitchDeg) * Math.PI) / 180; // od nadiru k severu
+  const depth = y * Math.sin(tilt) + below * Math.cos(tilt);
+  if (!(depth > 1)) return null;
+  const up = y * Math.cos(tilt) - below * Math.sin(tilt);
+  const aspect = width / height;
+  const tanFov = Math.tan(((fovDeg || 60) * Math.PI) / 360);
+  const tanH = aspect > 1 ? tanFov : tanFov * aspect;
+  const tanV = aspect > 1 ? tanFov / aspect : tanFov;
+  return { x: ((x / (depth * tanH)) + 1) / 2 * width, y: (1 - up / (depth * tanV)) / 2 * height };
+}
+
+function bisect(f, lo, hi, iterations = 24) {
+  // f rastúca; hľadá f(x) = 0 na [lo, hi]
+  for (let i = 0; i < iterations; i += 1) {
+    const mid = (lo + hi) / 2;
+    if (f(mid) > 0) hi = mid; else lo = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+/**
+ * Kamera prehľadu frontu: úseky všetkých smerov (`focus`) vyplnia voľnú plochu medzi
+ * panelmi (frontFreeBox) s okrajom; stred úsekov je v strede voľnej plochy, nie okna.
+ * Bez rozmerov okna alebo voľnej plochy null — volajúci použije frontSceneFraming.
+ * @param {{width: number, height: number, obstacles?: ReadonlyArray<object>, fovDeg?: number,
+ *   focus?: ReadonlyArray<number>, pitchDeg?: number, maxHeightM?: number}} o
+ * @returns {{lon: number, lat: number, heightM: number, pitchDeg: number, headingDeg: number,
+ *   box: {x: number, y: number, w: number, h: number}}|null}
+ */
+export function frontOverviewFraming({
+  width, height, obstacles = [], fovDeg = 60, focus = FRONT_OVERVIEW_FOCUS,
+  pitchDeg = FRONT_OVERVIEW_PITCH_DEG, maxHeightM = FRONT_OVERVIEW_MAX_HEIGHT_M,
+} = {}) {
+  if (!(width > 0) || !(height > 0) || !Array.isArray(focus) || focus.length !== 4) return null;
+  const [w, s, e, n] = focus;
+  const midLat = (s + n) / 2;
+  // Pomer strán úseku na obrazovke (šikmý pohľad stlačí sever–juh o sin|sklonu|).
+  const aspect = ((e - w) * Math.cos((midLat * Math.PI) / 180)) / ((n - s) * Math.sin((Math.abs(pitchDeg) * Math.PI) / 180));
+  const free = frontFreeBox({ w: width, h: height }, obstacles, { aspect });
+  // Panely zaberú takmer celé okno (otvorený výsuv) → radšej rámec cez celé okno.
+  const box0 = free && free.w >= width * 0.3 && free.h >= Math.max(80, height * 0.12) ? free : { x: 0, y: 0, w: width, h: height };
+  const pad = Math.max(10, Math.min(box0.w, box0.h) * 0.04);
+  const box = { x: box0.x + pad, y: box0.y + pad, w: box0.w - 2 * pad, h: box0.h - 2 * pad };
+  const samples = [];
+  for (let i = 0; i <= 4; i += 1) {
+    const fx = w + ((e - w) * i) / 4; const fy = s + ((n - s) * i) / 4;
+    samples.push([fx, s], [fx, n], [w, fy], [e, fy]);
+  }
+  const view = { width, height, fovDeg };
+  const extent = (cam) => {
+    let x0 = Infinity; let x1 = -Infinity; let y0 = Infinity; let y1 = -Infinity;
+    for (const [lon, lat] of samples) {
+      const p = frontProjectGround(lon, lat, cam, view);
+      if (!p) return null;
+      x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+    }
+    return { x0, x1, y0, y1 };
+  };
+  const cx = box.x + box.w / 2; const cy = box.y + box.h / 2;
+  const place = (heightM) => {
+    const cam = { lon: (w + e) / 2, lat: midLat, heightM, pitchDeg };
+    for (let k = 0; k < 2; k += 1) {
+      // Kamera severnejšie → úsek nižšie na obrazovke; za kamerou = príliš na severe.
+      cam.lat = bisect((lat) => { const r = extent({ ...cam, lat }); return r ? (r.y0 + r.y1) / 2 - cy : 1; }, s - 25, n + 5);
+      cam.lon = bisect((lon) => { const r = extent({ ...cam, lon }); return r ? cx - (r.x0 + r.x1) / 2 : 1; }, w - 15, e + 15);
+    }
+    const r = extent(cam);
+    return { cam, over: r ? Math.max((r.y1 - r.y0) / box.h, (r.x1 - r.x0) / box.w) : Infinity };
+  };
+  const top = place(maxHeightM);
+  let cam = top.cam;
+  if (top.over <= 1) {
+    const heightM = bisect((h) => (place(h).over <= 1 ? 1 : -1), 50_000, maxHeightM, 20);
+    cam = place(heightM).cam;
+  }
+  return { lon: cam.lon, lat: cam.lat, heightM: cam.heightM, pitchDeg, headingDeg: 0, box };
+}
+
+/** Líšia sa dva rámce prehľadu viac než o `tolFrac` výšky (poloha aj výška)? Pure. */
+export function frontFramingMoved(a, b, tolFrac = 0.05) {
+  if (!a || !b) return true;
+  const kx = M_PER_DEG * Math.cos((a.lat * Math.PI) / 180);
+  const ground = Math.hypot((b.lon - a.lon) * kx, (b.lat - a.lat) * M_PER_DEG);
+  return Math.abs(b.heightM - a.heightM) > a.heightM * tolFrac || ground > a.heightM * tolFrac;
+}
+
+/**
+ * Prehľad sa premeriava, kým sa ukazujú panely KARTY (brána priblíženia ich odkryje až
+ * počas preletu) a časová os mení výšku: 'stop' kameru prevzal niekto iný; 'none' rámec
+ * platí; 'fly' dorovnať (let ešte beží alebo kamera stojí tam, kam ju prehľad poslal). Pure.
+ * @param {{framing: object, flying: boolean, cancelled: boolean}|null} flight
+ * @param {object|null} next nový rámec (frontOverviewFraming)
+ * @param {{lon: number, lat: number, heightM: number}|null} camera
+ * @returns {'stop'|'none'|'fly'}
+ */
+export function frontOverviewRefitStep(flight, next, camera) {
+  if (!flight || flight.cancelled) return 'stop';
+  if (!flight.flying && !frontFramingUnmoved(flight.framing, camera)) return 'stop';
+  if (!next) return 'none';
+  return frontFramingMoved(flight.framing, next) ? 'fly' : 'none';
+}
+
 /**
  * Použi preset: zapni podklad (kľúčové), potom zarámuj (posledné, najlepšia
  * snaha — zlyhaný let scénu nezhodí). Všetky vedľajšie účinky sú vložené.

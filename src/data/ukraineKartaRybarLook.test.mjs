@@ -34,7 +34,10 @@ test('výrez smeru v KARTE: zhora a o polovicu bližšie, os pohľadu mieri do s
   const main = readFileSync(new URL('../conflictScenes.js', import.meta.url), 'utf8');
   // 2026-12-11: rámec smeru je najprv zarovnaný na dnešnú líniu (alignFrontSceneRect), bez línie statický.
   assert.match(main, /const fit = alignFrontSceneRect\(scene, frontContactPoint\);/);
-  assert.match(main, /frontSceneFraming\(fit\.rectDegrees \|\| scene\.rectDegrees, \{ overview: Boolean\(scene\.overview\), karta: !scene\.overview \}\)/);
+  assert.match(main, /frontSceneFraming\(fit\.rectDegrees \|\| scene\.rectDegrees, \{ overview: false, karta: true \}\)/);
+  // 2026-12-12: celý front sa rámuje do voľnej plochy medzi panelmi; statický prehľad je len záloha.
+  assert.match(main, /if \(scene\.overview\) \{[\s\S]{0,200}framing = overviewFraming\(scene, m\);/);
+  assert.match(main, /return framing \|\| frontSceneFraming\(scene\.rectDegrees, \{ overview: true \}\);/);
 });
 
 test('KARTA: bordové okupované územie a tón ukrajinskej strany; legenda aj os to hovoria', () => {
