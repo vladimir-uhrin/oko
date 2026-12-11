@@ -6,6 +6,7 @@
 // modulom; po zmene vrstvy test povie, čo tu treba prepísať). main.js registruje tieto zástupcov namiesto
 // modulov; skutočný kód príde dynamickým importom pri prvom zapnutí vrstvy (init správcu).
 import { createLazyLayer } from './lazyLayer.js';
+import { t } from '../i18n.js';
 
 export const earthquakesLazy = createLazyLayer({
   meta: {id: 'earthquakes', name: 'Earthquakes', icon: '∿', source: 'USGS + EMSC', updateInterval: 60000},
@@ -39,20 +40,21 @@ export const shmuRadarLazy = createLazyLayer({
 });
 
 export const shmuWarningsLazy = createLazyLayer({
-  meta: { id: 'shmu-warnings', name: 'Výstrahy SHMÚ', icon: '⚠︎', source: 'SHMÚ · MeteoAlarm (CC BY 4.0) · okresy © OpenStreetMap (ODbL)', updateInterval: 300000 },
+  // Zdroj ako getter: riadok panela ho číta v jazyku stránky aj pred dotiahnutím modulu (2026-12-12).
+  meta: { id: 'shmu-warnings', name: 'Výstrahy SHMÚ', icon: '⚠︎', get source() { return `SHMÚ · MeteoAlarm (CC BY 4.0) · ${t('warn.districts-credit')}`; }, updateInterval: 300000 },
   contract: ['destroy', 'disable', 'enable', 'getRowControls', 'getStats', 'init', 'update'],
   rowControls: { legend: [{ color: '#ffd200', label: 'level 1', count: '' }, { color: '#ff8a00', label: 'level 2', count: '' }, { color: '#e8212b', label: 'level 3', count: '' }] },
   load: () => import('./shmuWarningsLayer.js').then((m) => m.default),
 });
 
 export const shmuStationsLazy = createLazyLayer({
-  meta: { id: 'shmu-stations', name: 'Stanice SHMÚ (merania)', icon: '◉', source: 'SHMÚ — opendata.shmu.sk (CC BY 4.0) · MEASUREMENT, not forecast', updateInterval: 300000 },
+  meta: { id: 'shmu-stations', name: 'Stanice SHMÚ (merania)', icon: '◉', get source() { return `SHMÚ — opendata.shmu.sk (CC BY 4.0) · ${t('st.observation')}`; }, updateInterval: 300000 },
   contract: ['destroy', 'disable', 'enable', 'getStats', 'init', 'update'],
   load: () => import('./shmuStationsLayer.js').then((m) => m.default),
 });
 
 export const shmuHydroLazy = createLazyLayer({
-  meta: { id: 'shmu-hydro', name: 'Vodné toky (SHMÚ)', icon: '≈', source: 'SHMÚ — shmu.sk · MEASUREMENT, operational (uncorrected)', updateInterval: 900000 },
+  meta: { id: 'shmu-hydro', name: 'Vodné toky (SHMÚ)', icon: '≈', get source() { return `SHMÚ — shmu.sk · ${t('hydro.observation')}`; }, updateInterval: 900000 },
   contract: ['destroy', 'disable', 'enable', 'getStats', 'init', 'update'],
   load: () => import('./shmuHydroLayer.js').then((m) => m.default),
 });

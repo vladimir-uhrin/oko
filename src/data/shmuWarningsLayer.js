@@ -357,7 +357,7 @@ export function createShmuWarningsLayer({
     icon: '⚠︎',
     get source() {
       const at = _fetchedAt ? ` · ${warningTimeLabel(_fetchedAt, lang())}` : '';
-      return `SHMÚ · MeteoAlarm (CC BY 4.0)${at} · okresy © OpenStreetMap (ODbL)`;
+      return `SHMÚ · MeteoAlarm (CC BY 4.0)${at} · ${t('warn.districts-credit')}`;
     },
     updateInterval: 5 * 60 * 1000,
 

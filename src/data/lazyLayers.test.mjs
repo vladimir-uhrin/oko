@@ -171,3 +171,32 @@ test('zapojenie: main.js registruje zástupcov, moduly vrstiev staticky neimport
   assert.doesNotMatch(src, /^import .* from '\.\/(?!lazyLayer\.js)/m, 'lazyLayers.js importuje len lazyLayer.js — všetko ostatné dynamicky');
   assert.equal((src.match(/import\('\.\//g) || []).length >= 13, true);
 });
+
+test('riadok vypnutej vrstvy SHMÚ: zdroj v jazyku stránky ešte pred dotiahnutím modulu (2026-12-12)', async () => {
+  const { DataLayerManager } = await import('./manager.js');
+  const { setLanguage, _resetLanguageForTest } = await import('../i18n.js');
+  // Getter v meta ostáva živý — `...meta` ho predtým zmrazil na hodnotu z času importu (ešte pred ?lang).
+  let label = 'A';
+  const generic = createLazyLayer({ meta: { id: 'g', name: 'G', icon: '•', updateInterval: 1000, get source() { return label; } }, contract: ['init'], load: async () => ({}) });
+  label = 'B';
+  assert.equal(generic.source, 'B');
+  assert.ok(Object.keys(generic).includes('source'), 'zdroj ostáva viditeľná vlastnosť');
+  const ids = ['shmu-warnings', 'shmu-stations', 'shmu-hydro'];
+  try {
+    setLanguage('sk', { reload: false });
+    const mgr = new DataLayerManager({});
+    for (const proxy of [lazy.shmuWarningsLazy, lazy.shmuStationsLazy, lazy.shmuHydroLazy]) mgr.register(proxy);
+    const row = (id) => mgr._buildMetaText(mgr.getAll().find((l) => l.id === id));
+    assert.equal(row('shmu-stations'), 'SHMÚ — opendata.shmu.sk (CC BY 4.0) · MERANIE, nie predpoveď · nikdy');
+    assert.equal(row('shmu-hydro'), 'SHMÚ — shmu.sk · MERANIE, operatívne (bez korekcie) · nikdy');
+    assert.equal(row('shmu-warnings'), 'SHMÚ · MeteoAlarm (CC BY 4.0) · okresy © OpenStreetMap (ODbL) · nikdy');
+    for (const id of ids) assert.doesNotMatch(row(id), /MEASUREMENT|forecast|uncorrected|districts/, `${id}: v SK bez angličtiny`);
+    setLanguage('en', { reload: false });
+    assert.equal(row('shmu-stations'), 'SHMÚ — opendata.shmu.sk (CC BY 4.0) · MEASUREMENT, not forecast · never');
+    assert.equal(row('shmu-hydro'), 'SHMÚ — shmu.sk · MEASUREMENT, operational (uncorrected) · never');
+    assert.equal(row('shmu-warnings'), 'SHMÚ · MeteoAlarm (CC BY 4.0) · districts © OpenStreetMap (ODbL) · never');
+    for (const proxy of [lazy.shmuWarningsLazy, lazy.shmuStationsLazy, lazy.shmuHydroLazy]) assert.equal(proxy._lazyLoaded, false, `${proxy.id}: modul sa nedotiahol`);
+  } finally {
+    _resetLanguageForTest();
+  }
+});

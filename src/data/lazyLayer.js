@@ -150,6 +150,11 @@ export function createLazyLayer({ meta, load, contract, params = null, rowContro
       set(value) { pendingProps[key] = value; if (real) real[key] = value; },
     });
   }
+  // Getter v meta (zdroj s prekladom podľa jazyka) ostáva živý — `...meta` by ho zmrazil na hodnotu pri importe,
+  // teda ešte pred prečítaním ?lang (2026-12-12: riadok vypnutej vrstvy SHMÚ písal v SK „MEASUREMENT, not forecast").
+  for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(meta))) {
+    if (descriptor.get) Object.defineProperty(layer, key, { get: descriptor.get, enumerable: true, configurable: true });
+  }
   // Len pre testy a QA: je modul dotiahnutý? / skutočný modul
   Object.defineProperty(layer, '_lazyLoaded', { get: () => real !== null });
   Object.defineProperty(layer, '_lazyReal', { get: () => real });
