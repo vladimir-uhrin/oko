@@ -152,6 +152,27 @@ otvorená licencia (len „za podmienok stanovených príslušnými právnymi
 predpismi") → neimplementovať. Sledovať spustenie „Dátových služieb";
 alternatívne vyžiadať podmienky od SHMÚ priamo.
 
+**Hydrológia — implementované 2026-12-11 (rozhodnutie vlastníka: „Voda na Slovensku").**
+Vrstva `shmu-hydro` („Vodné toky (SHMÚ)", sekcia POČASIE): ~400 vodomerných staníc,
+vodný stav v cm (nad nulou vodočtu, nie hĺbka), trend (±5 cm / 3 h), stupeň povodňovej
+aktivity 1–3, karta s priebehom za 10 dní a MODELOVOU predpoveďou SHMÚ na 48 h
+(predpovedné stanice „P"). Zdroj je HTML portálu shmu.sk — prehľad
+`?page=1&id=hydro_vod_all` a detail `&station_id=<id>`; opendata hydrológiu stále nemá
+(overené 2026-12-11), Modrá platforma bez dátových služieb, DanubeHIS len 13 staníc SR
+(CC BY-NC-SA, `/results` zakázané v robots). Podmienky shmu.sk: údaje „nesmú byť
+reprodukované alebo použité iným spôsobom, ako pre vlastnú potrebu, bez súhlasu SHMÚ" —
+**použité na rozhodnutie vlastníka**, zapísané v DATA_SOURCES.md. robots.txt
+rešpektovaný: `/popups/` a `/data/` (mapový GeoJSON staníc, tooltipy) sa nepoužívajú.
+- Pasce: čas merania je miestny (SEČ/SELČ) „dd.mm.yyyy HH:MM"; Highcharts na detaile
+  dostáva miestny čas zapísaný ako UTC (posledný bod „22:30 UTC" = meranie 22:30 SEČ) —
+  oboje sa prepočíta cez Europe/Bratislava (`localAsUtcToUtc`). Vodný stav môže byť
+  záporný. Neaktívnu stanicu značí biely krúžok (div s `border-radius: 50%`).
+  Detail nesie súradnice v `var center_coord = [lat, lon]` a hranice „Hranica pre
+  N. stupeň PA: … cm"; niektoré stanice hranice nemajú.
+- Rozpočet: prehľad najviac raz za 15 min (SHMÚ ho obnovuje po ~30 min), detail len po
+  otvorení karty, cache 30 min, strop 60 detailov/h spolu; zoznam staníc (polohy +
+  hranice) jednorazovo `scripts/build-shmu-hydro-stations.mjs` (3 s medzi dopytmi).
+
 ## Fáza 4 — kozmetika (2026-08-30)
 
 **4a — Energetika SR namiesto podmorských káblov.** Nová bundlovaná vrstva

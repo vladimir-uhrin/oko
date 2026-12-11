@@ -12,7 +12,8 @@ import { EN_STRINGS, SK_STRINGS } from '../i18nStrings.js';
 const tr = (strings) => (k, vars) => { let s = strings[k] || k; for (const [a, b] of Object.entries(vars || {})) s = s.replaceAll(`{${a}}`, String(b)); return s; };
 
 test('členovia: glóbus GFS, výstrahy SHMÚ a radar SHMÚ, radar už nie je v hrozbách', () => {
-  assert.deepEqual([...WEATHER_LAYER_IDS], ['meteo-gfs', 'shmu-warnings', 'shmu-stations', 'shmu-radar', 'opera-radar']);
+  assert.deepEqual([...WEATHER_LAYER_IDS], ['meteo-gfs', 'shmu-warnings', 'shmu-stations', 'shmu-hydro', 'shmu-radar', 'opera-radar']);
+  assert.equal(isWeatherLayer('shmu-hydro'), true, 'vodné toky v sekcii POČASIE');
   assert.equal(isWeatherLayer('shmu-stations'), true);
   assert.equal(isWeatherLayer('opera-radar'), true);
   assert.equal(isWeatherLayer('meteo-gfs'), true);

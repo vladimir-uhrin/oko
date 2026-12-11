@@ -12,7 +12,8 @@
 import { t } from '../i18n.js';
 
 /** Vrstvy sekcie v poradí riadkov: predpoveď pre celý svet, potom meranie nad Slovenskom. */
-export const WEATHER_LAYER_IDS = Object.freeze(['meteo-gfs', 'shmu-warnings', 'shmu-stations', 'shmu-radar', 'opera-radar']);
+// Vodné toky SHMÚ (2026-12-11) hneď za stanicami: tiež meranie nad Slovenskom.
+export const WEATHER_LAYER_IDS = Object.freeze(['meteo-gfs', 'shmu-warnings', 'shmu-stations', 'shmu-hydro', 'shmu-radar', 'opera-radar']);
 
 export function isWeatherLayer(id) { return WEATHER_LAYER_IDS.includes(id); }
 

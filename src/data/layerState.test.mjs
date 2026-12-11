@@ -188,8 +188,9 @@ test('production registry is exact, canonical, and rejects incomplete contracts'
   // 39 → 40: radar Európy OPERA (token 'E').
   // 40 → 41: VOĽBY 2026 — mapa obcí (token 'V', 2026-10-24).
   // 41 → 42: elektrárne sveta ≥ 100 MW (WRI GPPD 2021, token 'P', 2026-11-07 — statický snímok).
-  assert.equal(REGISTERED_LAYER_IDS.length, 42);
-  assert.equal(new Set(REGISTERED_LAYER_IDS).size, 42);
+  // 42 → 43: vodné toky SHMÚ — vodné stavy a stupne povodňovej aktivity (token 'H', 2026-12-11 — meranie).
+  assert.equal(REGISTERED_LAYER_IDS.length, 43);
+  assert.equal(new Set(REGISTERED_LAYER_IDS).size, 43);
   assert.deepEqual(REGISTERED_LAYER_IDS, [...REGISTERED_LAYER_IDS].sort());
   assert.throws(
     () => validateLayerStateRegistry([...LAYER_STATE_REGISTRY, LAYER_STATE_REGISTRY[0]]),

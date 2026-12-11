@@ -207,6 +207,14 @@ test('čipy hlasom (2026-11-07): „len ropovody", „vypni ropovody", „zapni 
   assert.deepEqual(parseVoiceIntent('zapni elektrinu'), { type: 'layer', on: true, layerId: 'local-energy', name: 'elektrinu' });
   assert.equal(layerFromWords('elektrické vedenia'), 'local-energy');
   assert.equal(layerFromWords('sieť vysokého napätia'), 'local-energy');
+  // Vodné toky SHMÚ (2026-12-11): rieky, vodné stavy, povodne; priehrady ostávajú priehradami.
+  assert.equal(layerFromWords('rieky'), 'shmu-hydro');
+  assert.equal(layerFromWords('vodné stavy'), 'shmu-hydro');
+  assert.equal(layerFromWords('povodne'), 'shmu-hydro');
+  assert.equal(layerFromWords('hladina Dunaja'), 'shmu-hydro');
+  assert.equal(layerFromWords('river levels'), 'shmu-hydro');
+  assert.equal(layerFromWords('priehrady'), 'local-dams');
+  assert.deepEqual(parseVoiceIntent('zapni rieky'), { type: 'layer', on: true, layerId: 'shmu-hydro', name: 'rieky' });
 });
 
 test('vykonanie čipu: setLayerParams ako klik; posledný vypnutý čip vypne vrstvu a vráti čipy na všetko', async () => {

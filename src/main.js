@@ -26,6 +26,7 @@ import militaryFlightsLayer from './data/militaryFlights.js';
 import {
   earthquakesLazy as earthquakesLayer, volcanoesLazy as volcanoesLayer, naturalEventsLazy as naturalEventsLayer,
   shmuRadarLazy as shmuRadarLayer, shmuWarningsLazy as shmuWarningsLayer, shmuStationsLazy as shmuStationsLayer,
+  shmuHydroLazy as shmuHydroLayer,
   operaRadarLazy as operaRadarLayer, gfwPresenceLazy as gfwPresenceLayer, createAishubVesselsLazy as createAishubVesselsLayer,
   gfwSarDetectionsLazy as gfwSarDetectionsLayer, gasFlowsLazy as gasFlowsLayer, gasPipelinesLazy as gasPipelinesLayer,
   localDataLayersLazy as localDataLayers, volbyObceLazy as volbyObceLayer,
@@ -686,6 +687,8 @@ async function init() {
     dataManager.register(shmuWarningsLayer);
     // Merania automatických staníc SHMÚ (2026-10-08, sekcia POČASIE).
     dataManager.register(shmuStationsLayer);
+    // Vodné toky SHMÚ — vodné stavy a stupne povodňovej aktivity (2026-12-11).
+    dataManager.register(shmuHydroLayer);
     // Zrážkový radar celej Európy — EUMETNET OPERA (2026-10-08, sekcia POČASIE).
     dataManager.register(operaRadarLayer);
     // Meteorológia sveta (2026-09-08, prototyp GFS: pole + GPU častice + os).

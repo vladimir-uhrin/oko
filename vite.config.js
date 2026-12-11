@@ -87,6 +87,7 @@ import { rasterizeMeteoField, runIsoOf } from './src/data/meteoRasterize.js';
 import { createMeteoPointService } from './src/data/meteoPointService.js';
 import { createWeatherWarningsService } from './src/data/weatherWarningsService.js';
 import { createShmuStationsService } from './src/data/shmuStationsService.js';
+import { createShmuHydroService } from './src/data/shmuHydroService.js';
 import { createOperaRadarService } from './src/data/operaRadarService.js';
 import { decodeOperaInWorker } from './src/data/operaRadarWorker.js';
 import { METEO_MAX_RUN_AGE_H, meteoRunHealth, radarHealth, stationsHealth, warningsHealth } from './src/data/weatherHealth.js';
@@ -12206,6 +12207,75 @@ function operaRadarProxy() {
   };
 }
 
+/**
+ * Vodné toky SHMÚ (2026-12-11): GET /api/shmu-hydro → { stations[], observedAt, fetchedAt, stale? },
+ * GET /api/shmu-hydro/station/<id> → priebeh 10 dní (hodinovo) + modelová predpoveď 48 h + hranice SPA,
+ * GET /api/shmu-hydro/health → stav zdroja pre admin (ok = meranie nie staršie ako 2 h). Zdroj: shmu.sk hydrologické spravodajstvo
+ * (HTML; podmienky SHMÚ „pre vlastnú potrebu" — rozhodnutie vlastníka, DATA_SOURCES.md). Prehľad najviac raz
+ * za 15 min, detail na kliknutie s cache 30 min a stropom 60/h (src/data/shmuHydroService.js), per-IP strop.
+ */
+const _shmuHydroRateLimiter = makeRateLimiter({ windowMs: 60_000, max: 40, globalMax: 300 });
+function shmuHydroProxy() {
+  const agent = new https.Agent({ keepAlive: true });
+  const MAX_BYTES = 3 * 1024 * 1024;
+  const fetchText = (url) => new Promise((resolve, reject) => {
+    const req = https.get(url, { agent, headers: { 'user-agent': 'OKO shmu-hydro (okolive.sk; overview cached 15 min, station pages on demand)' } }, (res) => {
+      if (res.statusCode < 200 || res.statusCode >= 300) { res.resume(); reject(new Error(`SHMÚ hydro HTTP ${res.statusCode}`)); return; }
+      const chunks = [];
+      let n = 0;
+      res.on('data', (c) => { n += c.length; if (n > MAX_BYTES) { req.destroy(new Error('SHMÚ hydro: oversized')); return; } chunks.push(c); });
+      res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      res.on('error', reject);
+    });
+    req.setTimeout(25_000, () => req.destroy(new Error('SHMÚ hydro: timeout')));
+    req.on('error', reject);
+  });
+  let meta = null;
+  const loadMeta = () => {
+    // Chýbajúci alebo pokazený súbor sa neukladá ako {} navždy — skúsi sa znova pri ďalšom dopyte.
+    if (!meta) {
+      try { meta = JSON.parse(fs.readFileSync(path.join(__dirname, 'public', 'hydro-stations', 'shmu-hydro.json'), 'utf8')); } catch { return {}; }
+    }
+    return meta;
+  };
+  const service = createShmuHydroService({ fetchText, meta: loadMeta });
+  function install(middlewares) {
+    middlewares.use('/api/shmu-hydro', async (req, res) => {
+      const send = (status, obj, headers = {}) => {
+        res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
+        res.end(JSON.stringify(obj));
+      };
+      if (req.method !== 'GET') return send(405, { error: 'Method Not Allowed' });
+      if (!_shmuHydroRateLimiter(clientKey(req))) return send(429, { error: 'Rate limit exceeded' }, { 'Retry-After': '10' });
+      const sub = String(req.url || '').split('?')[0];
+      try {
+        const station = /^\/station\/([^/]+)$/.exec(sub);
+        if (station) {
+          const r = await service.station(decodeURIComponent(station[1]));
+          if (r.status !== 200) return send(r.status, { error: r.error }, { 'Cache-Control': 'no-store' });
+          return send(200, r.payload, { 'Cache-Control': 'public, max-age=300', 'X-Shmu-Hydro': r.cache || '' });
+        }
+        const result = await service.get();
+        if (sub === '/health') {
+          const h = result.status === 200 ? stationsHealth(result.payload?.observedAt, Date.now(), 120) : { ok: false, reason: result.error };
+          return send(h.ok ? 200 : 503, h, { 'Cache-Control': 'no-store' });
+        }
+        if (sub !== '/' && sub !== '') return send(404, { error: 'not_found' });
+        if (result.status !== 200) return send(result.status, { error: result.error }, { 'Cache-Control': 'no-store' });
+        return send(200, result.payload, { 'Cache-Control': 'public, max-age=120', 'X-Shmu-Hydro': result.cache || '' });
+      } catch (error) {
+        console.warn('[shmu-hydro] request failed:', error?.message || error);
+        return send(500, { error: 'hydro_proxy_error' });
+      }
+    });
+  }
+  return {
+    name: 'shmu-hydro-proxy',
+    configureServer(server) { install(server.middlewares); },
+    configurePreviewServer(server) { install(server.middlewares); },
+  };
+}
+
 function shmuStationsProxy() {
   let extraCa = null;
   try { extraCa = fs.readFileSync(path.join(__dirname, 'config', 'ca', 'sectigo-public-server-authentication-ca-dv-r36.pem'), 'utf8'); } catch { /* len systémové korene */ }
@@ -12718,6 +12788,7 @@ export default defineConfig(({ mode }) => {
       weatherEffectsProxy(),
       weatherWarningsProxy(),
       shmuStationsProxy(),
+      shmuHydroProxy(),
       operaRadarProxy(),
       cctvProxy(),
       radioBrowserProxy(),

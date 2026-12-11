@@ -58,6 +58,8 @@ export const LAYER_WORDS = Object.freeze([
   [/\b(plynovod|pipelines?)\w*/, 'gas-pipelines'],
   [/\b(tok\w* plynu|plyn)\w*/, 'gas-flows'],
   [/\b(kabl|cables?)\w*/, 'telegeography-submarine-cables'],
+  // Vodné toky SHMÚ (2026-12-11): rieky, vodné stavy, povodne — pred priehradami (tie majú vlastné slovo).
+  [/\b(riek|rieck|vodn\w* (stav|tok)|hladin|povodn|povoden|rivers?\b|water levels?|floods?\b)\w*/, 'shmu-hydro'],
   [/\b(priehrad|dams?\b)\w*/, 'local-dams'],
   [/\b(datov\w* centr|datacent)\w*/, 'local-datacenters'],
   // Elektrina (2026-11-07): vrstva local-energy je prenosová sieť ≥ 220 kV Eurázie.

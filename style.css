@@ -3846,6 +3846,13 @@ body.cockpit-mode:has(#left-panel-stack > .panel-collapsible:not(.collapsed)) .c
   font: 16px var(--font-mono);
   cursor: var(--cursor-pointer);
 }
+/* Vodomer SHMÚ (2026-12-11): krivka 10 dní (plná) + modelová predpoveď 48 h (prerušovaná), odkaz na stanicu. */
+.hydro-station-card { min-width: 270px; max-width: 320px; }
+.hydro-station-card dl { grid-template-columns: minmax(96px, 42%) 1fr; }
+.hydro-station-card .meteo-place-note { font-size: 10px; }
+.hydro-spark-wrap { margin: 8px 0 0; }
+.hydro-spark { display: block; width: 100%; height: auto; }
+.hydro-station-card a.meteo-place-note { display: block; color: color-mix(in srgb, var(--accent) 80%, white); text-decoration: underline; text-transform: none; letter-spacing: 0.04em; }
 /* Veža cieľa — len online streamy (2026-09-08): YouTube embed + vlastný <audio>. */
 .cockpit-tower {
   display: grid;

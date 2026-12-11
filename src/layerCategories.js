@@ -39,6 +39,7 @@ export const LAYER_CATEGORY = Object.freeze({
   'shmu-radar': 'earth',
   'shmu-warnings': 'earth',
   'shmu-stations': 'earth',
+  'shmu-hydro': 'earth',
   'opera-radar': 'earth',
   'meteo-gfs': 'earth',
   // Energia a siete
@@ -91,6 +92,7 @@ export const LAYER_KEYWORDS = Object.freeze({
   'shmu-radar': ['dážď', 'zrážky', 'počasie', 'rain', 'weather', 'radar'],
   'opera-radar': ['radar', 'európa', 'zrážky', 'dážď', 'počasie', 'rain', 'europe', 'opera', 'eumetnet'],
   'shmu-stations': ['stanice', 'merania', 'teplota', 'vietor', 'počasie', 'stations', 'observations', 'shmú'],
+  'shmu-hydro': ['rieky', 'rieka', 'vodné toky', 'vodné stavy', 'vodný stav', 'hladina', 'povodne', 'povodeň', 'dunaj', 'váh', 'hron', 'rivers', 'water level', 'flood', 'floods', 'hydrology', 'shmú'],
   'shmu-warnings': ['výstrahy', 'výstraha', 'vietor', 'búrka', 'počasie', 'warnings', 'alerts', 'shmú', 'meteoalarm'],
   'meteo-gfs': ['počasie', 'vietor', 'teplota', 'weather', 'wind', 'meteo'],
   'gas-flows': ['plyn', 'toky plynu', 'gas', 'flows', 'entsog'],

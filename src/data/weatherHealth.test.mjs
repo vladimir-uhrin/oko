@@ -31,11 +31,13 @@ test('výstrahy: chyba aj podržané staré dáta = nie ok', () => {
 
 test('admin vzorkuje stavové adresy počasia a nikdy ich neblokuje', () => {
   const byId = Object.fromEntries(FEEDS.map((f) => [f.id, f]));
-  for (const [id, status] of [['meteo', '/api/meteo/health'], ['opera', '/api/opera/radar/health'], ['shmu-stations', '/api/shmu-stations/health'], ['warnings', '/api/weather-warnings/health']]) {
+  for (const [id, status] of [['meteo', '/api/meteo/health'], ['opera', '/api/opera/radar/health'], ['shmu-stations', '/api/shmu-stations/health'], ['shmu-hydro', '/api/shmu-hydro/health'], ['warnings', '/api/weather-warnings/health']]) {
     assert.equal(byId[id].status, status);
     assert.equal(byId[id].sample, true);
     assert.equal(isStatusPath(status), true);
   }
   assert.equal(feedForPath('/api/shmu-stations').id, 'shmu-stations', 'stanice nie sú radar SHMÚ');
   assert.equal(feedForPath('/api/shmu/radar').id, 'shmu');
+  assert.equal(feedForPath('/api/shmu-hydro').id, 'shmu-hydro', 'vodné toky nie sú radar SHMÚ');
+  assert.equal(feedForPath('/api/shmu-hydro/station/5127').id, 'shmu-hydro');
 });

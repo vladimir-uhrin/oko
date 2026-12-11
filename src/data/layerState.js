@@ -361,6 +361,8 @@ export const LAYER_STATE_REGISTRY = Object.freeze([
   Object.freeze({ id: 'radio', token: 'r', disposition: 'enabled+options', optionOwner: 'radio' }),
   Object.freeze({ id: 'rocket-launches', token: 'x', disposition: 'enabled-only' }),
   Object.freeze({ id: 'satellites', token: 's', disposition: 'enabled+options', optionOwner: 'satellites' }),
+  // Vodné toky SHMÚ (2026-12-11): „H" = hydrológia.
+  Object.freeze({ id: 'shmu-hydro', token: 'H', disposition: 'enabled-only' }),
   Object.freeze({ id: 'shmu-radar', token: 'h', disposition: 'enabled-only' }),
   // Stanice SHMÚ (2026-10-08): malé písmená sú obsadené, „S" = stations.
   Object.freeze({ id: 'shmu-stations', token: 'S', disposition: 'enabled-only' }),

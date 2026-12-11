@@ -62,6 +62,8 @@ Priebežne dopĺňaj, ako sa veci preveria:
 | zjazdnostbbrsc.sk | kamery BB kraj | nepreverené |
 | SHMÚ opendata.shmu.sk | zrážkový radar (kompozit) | ✅ implementované 2026-08-30 — CC BY 4.0 bez registrácie, ODIM HDF5 á 5 min → vrstva `shmu-radar` (SK-NOTES Fáza 3) |
 | SHMÚ portál / Modrá platforma | hydrológia (vodné stavy) | ⚠️ preverené 2026-08-30 — opendata NIE; Modrá platforma: Keycloak login, „Dátové služby" v príprave, bez deklarovanej licencie → neimplementovať, sledovať spustenie |
+| SHMÚ portál shmu.sk (HTML) | vodné stavy ~400 staníc, SPA, predpoveď 48 h | ✅ implementované 2026-12-11 na rozhodnutie vlastníka — podmienky „len pre vlastnú potrebu bez súhlasu SHMÚ" zapísané v DATA_SOURCES; robots: `/popups/`, `/data/` NIE (len prehľad a detail stanice); vrstva `shmu-hydro` (SK-NOTES Fáza 3) |
+| ČHMÚ opendata.chmi.cz/hydrology/now | vodné stavy ČR (pohraničie: Morava, Dyje, Olše, Bečva) | ✅ preverené 2026-12-11 — CC BY 4.0 („uvedení původu (zdroje ČHMÚ)"), 547 staníc, JSON na stanicu (10-min hodnoty, hodinovo), meta s prahmi SPA → kandidát na pohraničné toky, zatiaľ nenapojené |
 | ÚGKK geoportál | ortofoto SR | ✅ preverené 2026-08-30 — WMS, CC BY 4.0, implementované ako stack `ugkk-ortofoto` (docs/SK-NOTES.md, Fáza 1) |
 | ÚGKK geoportál | LiDAR DMR 5.0 | čiastočne — CC BY 4.0 download existuje, terrain vyžaduje self-host (SK-NOTES, Fáza 1b); znenie licencie preveriť pri realizácii |
 | data.slovensko.sk | register datasetov | čiastočne 2026-11-07 — SPARQL `https://data.slovensko.sk/api/sparql` (DCAT, ~22 800 datasetov) funguje; seizmika len statické mapy Atlasu krajiny SR (seizmické ohrozenie, seizmicita, epicentrá makroseizmicky pozorovaných zemetrasení 1034–1999), žiadny živý katalóg |

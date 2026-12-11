@@ -30,6 +30,8 @@ export const FEEDS = Object.freeze([
   // Počasie (2026-10-09): stavové adresy /health vracajú 503 pri starých dátach — upozornenie po feedDownMinutes.
   { id: 'meteo', label: 'Meteo GFS (predpoveď)', prefixes: ['/api/meteo', '/api/metar', '/api/weather-effects'], status: '/api/meteo/health', sample: true, toggle: true },
   { id: 'shmu', label: 'SHMÚ radar', prefixes: ['/api/shmu'], toggle: true },
+  // Vodné toky SHMÚ (2026-12-11): /health = meranie nie staršie ako 2 h; vzorkovanie neťahá SHMÚ častejšie než cache 15 min.
+  { id: 'shmu-hydro', label: 'Vodné toky SHMÚ', prefixes: ['/api/shmu-hydro'], status: '/api/shmu-hydro/health', sample: true, toggle: true },
   { id: 'opera', label: 'Radar Európa (OPERA)', prefixes: ['/api/opera'], status: '/api/opera/radar/health', sample: true, toggle: true },
   { id: 'shmu-stations', label: 'Stanice SHMÚ (merania)', prefixes: ['/api/shmu-stations'], status: '/api/shmu-stations/health', sample: true, toggle: true },
   { id: 'warnings', label: 'Výstrahy SHMÚ (MeteoAlarm)', prefixes: ['/api/weather-warnings'], status: '/api/weather-warnings/health', sample: true, toggle: true },

@@ -281,6 +281,13 @@ export const DATA_CREDITS = [
       '<a href="https://www.geonames.org" target="_blank" rel="noopener">GeoNames</a> (CC BY 4.0)',
   },
   {
+    key: 'shmu-hydro',
+    html:
+      'Vodné stavy a stupne povodňovej aktivity: ' +
+      '<a href="https://www.shmu.sk/sk/?page=1&amp;id=hydro_vod_all" target="_blank" rel="noopener">SHMÚ — hydrologické spravodajstvo</a> ' +
+      '(operatívne údaje bez korekcie)',
+  },
+  {
     key: 'shmu-warnings',
     html:
       'Výstrahy: ' +

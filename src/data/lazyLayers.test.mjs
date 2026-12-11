@@ -46,6 +46,7 @@ const REAL = [
   ['shmuRadarLazy', () => import('./shmuRadar.js').then((m) => m.default)],
   ['shmuWarningsLazy', () => import('./shmuWarningsLayer.js').then((m) => m.default)],
   ['shmuStationsLazy', () => import('./shmuStationsLayer.js').then((m) => m.default)],
+  ['shmuHydroLazy', () => import('./shmuHydroLayer.js').then((m) => m.default)],
   ['operaRadarLazy', () => import('./operaRadarLayer.js').then((m) => m.default)],
   ['gasFlowsLazy', () => import('./gasFlowsLayer.js').then((m) => m.default)],
   ['gasPipelinesLazy', () => import('./gasPipelinesLayer.js').then((m) => m.default)],
@@ -153,10 +154,10 @@ test('chyba siete pri init: správca ju vidí (init hodí), ďalší init skúsi
 test('zapojenie: main.js registruje zástupcov, moduly vrstiev staticky neimportuje; lazyLayers.js ich tiež nie', () => {
   const main = read('../main.js');
   assert.match(main, /\} from '\.\/data\/lazyLayers\.js';/);
-  for (const f of ['earthquakes', 'volcanoes', 'naturalEvents', 'shmuRadar', 'shmuWarningsLayer', 'shmuStationsLayer', 'operaRadarLayer', 'gasFlowsLayer', 'gasPipelinesLayer', 'gfwPresence', 'gfwSarDetections', 'aishubVessels', 'volbyObceLayer', 'localLayers', 'traffic', 'bikeshare', 'satellites', 'rocketLaunches']) {
+  for (const f of ['earthquakes', 'volcanoes', 'naturalEvents', 'shmuRadar', 'shmuWarningsLayer', 'shmuStationsLayer', 'shmuHydroLayer', 'operaRadarLayer', 'gasFlowsLayer', 'gasPipelinesLayer', 'gfwPresence', 'gfwSarDetections', 'aishubVessels', 'volbyObceLayer', 'localLayers', 'traffic', 'bikeshare', 'satellites', 'rocketLaunches']) {
     assert.doesNotMatch(main, new RegExp(`from '\\./data/${f}\\.js'`), `main.js: ${f}.js už nie je v hlavnom balíku`);
   }
-  for (const name of ['earthquakesLayer', 'volcanoesLayer', 'naturalEventsLayer', 'shmuRadarLayer', 'shmuWarningsLayer', 'shmuStationsLayer', 'operaRadarLayer', 'gfwPresenceLayer', 'gfwSarDetectionsLayer', 'gasFlowsLayer', 'gasPipelinesLayer', 'volbyObceLayer', 'satellitesLayer', 'rocketLaunchesLayer', 'trafficLayer', 'bikeshareLayer']) {
+  for (const name of ['earthquakesLayer', 'volcanoesLayer', 'naturalEventsLayer', 'shmuRadarLayer', 'shmuWarningsLayer', 'shmuStationsLayer', 'shmuHydroLayer', 'operaRadarLayer', 'gfwPresenceLayer', 'gfwSarDetectionsLayer', 'gasFlowsLayer', 'gasPipelinesLayer', 'volbyObceLayer', 'satellitesLayer', 'rocketLaunchesLayer', 'trafficLayer', 'bikeshareLayer']) {
     assert.match(main, new RegExp(`dataManager\\.register\\(${name}\\);`), `registrácia ${name}`);
   }
   assert.match(main, /for \(const layer of localDataLayers\) \{\s*dataManager\.register\(layer\);/);

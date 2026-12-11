@@ -51,6 +51,12 @@ export const shmuStationsLazy = createLazyLayer({
   load: () => import('./shmuStationsLayer.js').then((m) => m.default),
 });
 
+export const shmuHydroLazy = createLazyLayer({
+  meta: { id: 'shmu-hydro', name: 'Vodné toky (SHMÚ)', icon: '≈', source: 'SHMÚ — shmu.sk · MEASUREMENT, operational (uncorrected)', updateInterval: 900000 },
+  contract: ['destroy', 'disable', 'enable', 'getStats', 'init', 'update'],
+  load: () => import('./shmuHydroLayer.js').then((m) => m.default),
+});
+
 export const operaRadarLazy = createLazyLayer({
   meta: { id: 'opera-radar', name: 'Zrážkový radar Európa (OPERA)', icon: '▨', source: 'EUMETNET OPERA — MeteoGate Open Radar Data (CC BY 4.0)', updateInterval: 300000 },
   contract: ['destroy', 'disable', 'enable', 'getRowControls', 'getStats', 'init', 'update'],
