@@ -59,6 +59,23 @@ export function freshChange(change, { day, usedToDays = [] } = {}) {
 }
 
 /**
+ * Ranné hlásenie GŠ musí byť DNEŠNÉ (2026-12-11, vlastník: video „počká na dnešné hlásenie GŠ"). 1. 12. a 7. 12.
+ * vyšlo hlásenie až o 07:15 / 07:04 UTC, beh o 08:00 (07:00 UTC) vzal včerajšie — do 30 h ešte „čerstvé" — a video
+ * zopakovalo predošlý deň („v rannom hlásení 30. 11."). Hlásenie iného dňa (UTC) = dôvod → NO_DATA a Štúdio skúša
+ * znova každých 30 min do 11:00. Ranné hlásenie vychádza 06–07 UTC, deň UTC sa teda kryje s kyjevským. Pure.
+ * @returns {{ day: string, publishedAt: number } | { reason: string }}
+ */
+export function morningReportGate(report, now) {
+  const publishedAt = Number.isFinite(report?.publishedAt) ? report.publishedAt : Date.parse(report?.reportedAt || '');
+  if (!Number.isFinite(report?.total) || !Number.isFinite(publishedAt) || now - publishedAt > REPORT_MAX_AGE_H * 3600_000 || isPartialReport(report)) {
+    return { reason: 'no_morning_report' };
+  }
+  const day = utcDay(publishedAt);
+  if (day !== utcDay(now)) return { reason: `report_not_today:${day}` };
+  return { day, publishedAt };
+}
+
+/**
  * @param {{ baseUrl: string, now?: number, fetchImpl?: typeof fetch, usedToDays?: string[] }} p `usedToDays`:
  *   dni novších snímok mapy, ktoré už použili predošlé denné videá (linka ich prečíta z ich úloh)
  * @returns {Promise<{ model?: object, reason?: string }>}
@@ -74,11 +91,9 @@ export async function loadFrontDay({ baseUrl, now = Date.now(), fetchImpl = glob
   const rep = await loadReport({ get, now });
   if (!rep.data) return { reason: rep.reason || 'report_unavailable' };
   const { report, days } = rep.data;
-  const publishedAt = Number.isFinite(report?.publishedAt) ? report.publishedAt : Date.parse(report?.reportedAt || '');
-  if (!Number.isFinite(report?.total) || !Number.isFinite(publishedAt) || now - publishedAt > REPORT_MAX_AGE_H * 3600_000 || isPartialReport(report)) {
-    return { reason: 'no_morning_report' };
-  }
-  const day = utcDay(publishedAt);
+  const gate = morningReportGate(report, now);
+  if (!gate.day) return { reason: gate.reason };
+  const { day, publishedAt } = gate;
 
   let change = null;
   let changeReason = null;

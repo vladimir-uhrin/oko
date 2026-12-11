@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { freshChange } from './frontDayData.mjs';
+import { freshChange, morningReportGate } from './frontDayData.mjs';
 import { usedChangeDays } from './frontDayPipeline.mjs';
 
 const change = (toDay, fromDay = '2026-10-07') => ({ ruKm2: 13.4, uaKm2: 0, fromDay, toDay, spanDays: 1, directions: [] });
@@ -30,4 +30,20 @@ test('použité dni mapy z úloh predošlých denných videí (len staršie prie
   fs.mkdirSync(path.join(dir, 'iny-priecinok'));
   assert.deepEqual(usedChangeDays(dir, '2026-10-10').sort(), ['2026-10-07', '2026-10-08'], 'dnešok a novšie sa nerátajú');
   assert.deepEqual(usedChangeDays(path.join(dir, 'neexistuje'), '2026-10-10'), []);
+});
+
+// 2026-12-11 (vlastník: video „počká na dnešné hlásenie GŠ"): 1. 12. vyšlo hlásenie o 07:15 UTC, beh o 07:00 UTC
+// vzal hlásenie z 30. 11. (06:48 UTC, „čerstvé" do 30 h) a video zopakovalo predošlý deň.
+test('denné video čaká na dnešné ranné hlásenie GŠ; včerajšie ani čiastkové nestačí', () => {
+  const at = (iso) => Date.parse(iso);
+  const nov30 = { total: 174, publishedAt: at('2026-11-30T06:48:00Z'), reportedAtText: '08:00 30.11.2026' };
+  const dec1 = { total: 188, publishedAt: at('2026-12-01T07:15:00Z'), reportedAtText: '08:00 01.12.2026' };
+  const early = morningReportGate(nov30, at('2026-12-01T07:00:00Z'));
+  assert.equal(early.day, undefined, '07:00 UTC: dnešné ešte nevyšlo → video sa nerobí');
+  assert.equal(early.reason, 'report_not_today:2026-11-30');
+  assert.deepEqual(morningReportGate(dec1, at('2026-12-01T07:30:00Z')), { day: '2026-12-01', publishedAt: dec1.publishedAt }, 'opakovanie o 30 min už s dnešným');
+  assert.equal(morningReportGate(nov30, at('2026-11-30T21:00:00Z')).day, '2026-11-30', 'ručné spustenie večer v ten istý deň prejde');
+  assert.equal(morningReportGate({ ...dec1, reportedAtText: '16:00 01.12.2026' }, at('2026-12-01T16:30:00Z')).reason, 'no_morning_report', 'popoludňajšie čiastkové hlásenie nie je ranné');
+  assert.equal(morningReportGate({ total: null, publishedAt: dec1.publishedAt }, at('2026-12-01T08:00:00Z')).reason, 'no_morning_report');
+  assert.equal(morningReportGate(null, at('2026-12-01T08:00:00Z')).reason, 'no_morning_report');
 });

@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dayStory, frontDayHook, frontDayLines, frontDayPostText } from './frontDayNarration.js';
+import { aftermathClip } from './frontDayAftermath.js';
 
 const base = () => ({
   day: '2026-10-05', report: { total: 177, publishedAt: Date.parse('2026-10-05T05:00:00Z'), url: 'https://armyinform.com.ua/h' }, avg7: 212,
@@ -76,8 +77,8 @@ test('útok s obeťami (7. 10.): háčik o obetiach, nie o hrozbe; miesta s deť
   assert.ok(!frontDayPostText(m).includes('Záber:'), 'ani v príspevku');
   assert.match(lines[0].caption, /^Pri ruskom útoku zahynulo podľa médií najmenej 25\sľudí, medzi nimi 5\sdetí\.$/);
   assert.equal(lines[0].spoken, 'Pri ruskom útoku zahynulo podľa médií najmenej dvadsaťpäť ľudí, medzi nimi päť detí.');
-  assert.match(lines[1].caption, /^V meste Pryluky zahynulo najmenej 20\sľudí, z toho 5\sdetí\. V meste Kremenčuk zahynuli najmenej 2 ľudia, zranených je 47\.$/);
-  assert.equal(lines[1].spoken, 'V meste Pryluky zahynulo najmenej dvadsať ľudí, z toho päť detí. V meste Kremenčuk zahynuli najmenej dvaja ľudia, zranených je štyridsaťsedem.');
+  assert.match(lines[1].caption, /^V meste Pryluky zahynulo najmenej 20\sľudí, z toho 5\sdetí\. V meste Kremenčuk zahynuli najmenej 2 ľudia a 47\sľudí bolo zranených\.$/);
+  assert.equal(lines[1].spoken, 'V meste Pryluky zahynulo najmenej dvadsať ľudí, z toho päť detí. V meste Kremenčuk zahynuli najmenej dvaja ľudia a štyridsaťsedem ľudí bolo zranených.');
   assert.equal(lines[1].shot, 'strike');
   const post = frontDayPostText(m);
   assert.ok(post.startsWith('Pri ruskom útoku zahynulo podľa médií najmenej 25'));
@@ -103,11 +104,39 @@ test('text príspevku pre Facebook: háčik v prvom riadku, hlásenie za 24 h, z
   assert.ok(!/DeepState/i.test(text), 'zdroj mapy = okolive.sk');
 });
 
-test('zranení po slovensky: 1 / 2–4 / 5+ (2026-10-10: bolo „zranených je štyri")', () => {
-  const at = (injured) => frontDayLines({ ...base(), casualties: { total: { killed: 5, sources: [] }, places: [{ en: 'Zaporizhzhia', sk: 'Záporožie', killed: 5, injured, sources: [] }] } })
+test('zranení po slovensky: 1 / 2–4 / 5+, vždy s podstatným menom (2026-10-10 „zranených je štyri", 2026-12-11 „3 sú zranení")', () => {
+  const at = (injured, killed = 5) => frontDayLines({ ...base(), casualties: { total: { killed: killed || null, injured, sources: [] }, places: [{ en: 'Zaporizhzhia', sk: 'Záporožie', killed: killed || null, injured, sources: [] }] } })
     .find((l) => l.id === 'strike');
-  assert.equal(at(4).spoken, 'V meste Záporožie zahynulo najmenej päť ľudí, štyria sú zranení.');
-  assert.match(at(4).caption, /, 4 sú zranení\.$/);
-  assert.equal(at(1).spoken, 'V meste Záporožie zahynulo najmenej päť ľudí, jeden je zranený.');
-  assert.match(at(20).spoken, /, zranených je dvadsať\.$/);
+  assert.equal(at(4).spoken, 'V meste Záporožie zahynulo najmenej päť ľudí a štyria ľudia boli zranení.');
+  assert.match(at(4).caption, / a 4 ľudia boli zranení\.$/);
+  assert.equal(at(1).spoken, 'V meste Záporožie zahynulo najmenej päť ľudí a jeden človek bol zranený.');
+  assert.match(at(20).spoken, / a dvadsať ľudí bolo zranených\.$/);
+  assert.match(at(20).caption, / a 20\sľudí bolo zranených\.$/);
+  for (const n of [1, 2, 3, 4, 7, 20]) {
+    for (const k of ['spoken', 'caption']) {
+      const s = at(n)[k];
+      assert.doesNotMatch(s, /\d+ sú zranení|\d+ je zranený|zranených je/, `bez holého čísla: ${s}`);
+    }
+  }
+});
+
+test('útok len so zranenými (Odesa 11. 12.): „boli podľa médií zranení traja ľudia", nie „podľa médií 3 sú zranení"', () => {
+  const odesa = { en: 'Odesa', sk: 'Odesa', killed: null, children: null, injured: 3, sources: [{ name: 'Ukrinform' }, { name: 'Ukrainska Pravda' }] };
+  const m = { ...base(), casualties: { total: { killed: null, injured: 3, sources: [] }, places: [odesa] },
+    clips: [aftermathClip({ url: 'https://t.me/dsns_telegram/1', label: 'ДСНС України', place: { sk: 'Odesa' } })] };
+  const line = frontDayLines(m).find((l) => l.id === 'aftermath');
+  assert.ok(line, 'veta na fotkách záchranárov');
+  assert.equal(line.caption, 'Pri ruskom útoku v meste Odesa boli podľa médií zranení 3 ľudia.');
+  assert.equal(line.spoken, 'Pri ruskom útoku v meste Odesa boli podľa médií zranení traja ľudia.');
+  const text = frontDayPostText(m);
+  assert.ok(text.includes('Pri ruskom útoku v meste Odesa boli podľa médií zranení 3 ľudia.'), text);
+  assert.ok(!/podľa médií \d+ sú zranení/.test(text), 'stará veta zmizla');
+  // S mŕtvymi a deťmi: čiarka pred „a" za vloženou vetou.
+  const kyiv = { en: 'Kyiv', sk: 'Kyjev', killed: 6, children: 2, injured: 30, sources: [] };
+  const m2 = { ...m, casualties: { total: { killed: 6, children: 2, injured: 30, sources: [] }, places: [kyiv] },
+    clips: [aftermathClip({ url: 'https://t.me/dsns_telegram/2', label: 'ДСНС України', place: { sk: 'Kyjev' } })] };
+  // 6 mŕtvych = útok je háčikom dňa → čísla idú do vety o miestach (strike), nie na fotky záchranárov.
+  const l2 = frontDayLines(m2).find((l) => l.id === 'strike');
+  assert.equal(l2.caption, 'V meste Kyjev zahynulo najmenej 6 ľudí, z toho 2 deti, a 30 ľudí bolo zranených.');
+  assert.equal(l2.spoken, 'V meste Kyjev zahynulo najmenej šesť ľudí, z toho dve deti, a tridsať ľudí bolo zranených.');
 });

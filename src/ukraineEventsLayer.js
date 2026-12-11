@@ -124,7 +124,21 @@ export const CARD_OBSTACLE_SELECTOR = [
   '#oko-appbar', '#oko-sheet', // mobilný plášť
   '.oko-scale', // mierka v km (režim mapy)
   '.oko-now-pill', '.oko-now-list', '#oko-theme', // pás „Čo sa deje teraz" — namaľované časti, nie celý (širší) obal
+  // 2026-12-11: kartička pri hornom okraji (scéna Pokrovsk, 1440×900) ležala na prepínači
+  // jazyka [1322,30 – 1404,103] — v zozname chýbal; riadok atribúcie zakryť nesmie nič.
+  '#lang-switch', '#cesium-credits .cesium-widget-credits',
 ].join(', ');
+/**
+ * Panely menia veľkosť aj bez kliknutia: titulok KARTY dostane stav a zdroje až po načítaní
+ * dát (2026-12-11, telefón: kartička Kramatorska ostala 14 px cez jeho roh, lebo kamera
+ * stála a úsporné kreslenie nič neprepočítalo). Kým sú kartičky na mape, prekážky sa
+ * premerajú raz za OBSTACLE_WATCH_MS; zmena podpisu = nové rozloženie.
+ */
+export const OBSTACLE_WATCH_MS = 500;
+/** Podpis prekážok (zaokrúhlené na px) — rovnaký podpis = rozloženie netreba opakovať. Pure. */
+export function obstacleSignature(boxes) {
+  return (boxes || []).map((b) => `${Math.round(b.x)},${Math.round(b.y)},${Math.round(b.w)},${Math.round(b.h)}`).join(';');
+}
 /** Obdĺžniky prekážok (okno) → súradnice kontajnera, orezané na výrez; mimo výrezu vypadnú. Pure. */
 export function obstacleBoxes(rects, origin = { left: 0, top: 0 }, viewport = { w: Infinity, h: Infinity }) {
   const out = [];
@@ -241,6 +255,7 @@ export function createUkraineEventsLayer({
   translateTextImpl = translateText,
   now = () => Date.now(),
   documentRef = null,
+  obstacleWatchMs = OBSTACLE_WATCH_MS,
 } = {}) {
   const doc = documentRef || viewer?.container?.ownerDocument;
   const scene = viewer?.scene;
@@ -285,6 +300,7 @@ export function createUkraineEventsLayer({
   let _liftChain = Promise.resolve();
   let _dirty = true;
   let _lastCamKey = '';
+  let _layoutObstacleKey = ''; // podpis prekážok posledného rozloženia (strážca prekážok)
   const listeners = new Set();
   const emit = () => { const s = getState(); for (const fn of listeners) { try { fn(s); } catch { /* */ } } };
   const requestRender = () => { try { scene.requestRender?.(); } catch { /* */ } };
@@ -639,6 +655,7 @@ export function createUkraineEventsLayer({
     const vh = viewer.container.clientHeight || view?.innerHeight || 0;
     const viewport = { w: vw, h: vh };
     const obstacles = currentObstacles(viewport);
+    _layoutObstacleKey = obstacleSignature(obstacles);
     const visible = [];
     for (const c of _cards.values()) {
       let ok = true;
@@ -871,11 +888,13 @@ export function createUkraineEventsLayer({
     installHandler();
     _dirty = true;
     recompute();
+    watchObstacles(true);
     void lift();
   }
   function hide() {
     if (!_shown) return;
     _shown = false;
+    watchObstacles(false);
     layer.hidden = true;
     layer.style.display = 'none';
     points.show = false; clusterPoints.show = false; clusterLabels.show = false;
@@ -913,6 +932,22 @@ export function createUkraineEventsLayer({
     if (!_shown) return;
     if (uiTimer) clearTimeout(uiTimer);
     uiTimer = setTimeout(() => { uiTimer = null; if (_destroyed) return; _obstacleCache.at = -Infinity; markLayoutDirty(); }, 350);
+  };
+  // Strážca prekážok (OBSTACLE_WATCH_MS): panel, ktorý narastie bez kliknutia (titulok
+  // KARTY po načítaní dát), by inak kartu prekryl, kým sa nepohne kamera.
+  let obstacleTimer = null;
+  const checkObstacles = () => {
+    if (_destroyed || !_shown || !_cards.size || layer.style.display === 'none') return;
+    const vw = viewer.container.clientWidth || doc.defaultView?.innerWidth || 0;
+    const vh = viewer.container.clientHeight || doc.defaultView?.innerHeight || 0;
+    _obstacleCache.at = -Infinity;
+    if (obstacleSignature(currentObstacles({ w: vw, h: vh })) !== _layoutObstacleKey) markLayoutDirty();
+  };
+  const watchObstacles = (on) => {
+    if (on && !obstacleTimer && obstacleWatchMs > 0) {
+      obstacleTimer = setInterval(checkObstacles, obstacleWatchMs);
+      obstacleTimer?.unref?.(); // Node (testy): interval nedrží proces
+    } else if (!on && obstacleTimer) { clearInterval(obstacleTimer); obstacleTimer = null; }
   };
   const UI_EVENTS = ['click', 'keyup', 'pointerup', 'touchend'];
   try { for (const t of UI_EVENTS) doc.addEventListener(t, onUiChange, { capture: true, passive: true }); doc.defaultView?.addEventListener?.('resize', onUiChange); } catch { /* */ }

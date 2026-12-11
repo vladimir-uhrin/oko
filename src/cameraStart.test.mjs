@@ -128,3 +128,30 @@ test('zapojenie: úvod ostáva na základnom pohľade; prelet len na cieľ z odk
   assert.doesNotMatch(main, /locate = crawlerVisit \|\| embedView \? null : \(\) => geoPromise/, 'poloha pripojenia už prelet nespúšťa');
   assert.match(main, /if \(!targetLocate\) void Promise\.resolve\(whenStartupReady\(\)\)\.catch\(\(\) => \{\}\)\.then\(\(\) => settleStart\(\)\);/, 'bez preletu je štart ustálený hneď (súhlas, uvítanie, pás)');
 });
+
+test('úvod ruší len vlastný prelet: let na smer frontu z odkazu dobehne do cieľa (2026-12-11)', async () => {
+  // `?front=pokrovsk`: kým úvod čaká, scéna letí na front → kamera „sa pohla" → úvod končí.
+  const a = fakeViewer();
+  let release;
+  showStartView(a.viewer, { whenReady: new Promise((r) => { release = r; }), dwellMs: 1, win: fakeWin(), locate: async () => ({ precision: 'city', lat: 48.15, lon: 17.11 }) });
+  a.pos.x += 50_000; // cudzí let (scéna frontu) práve beží
+  release();
+  await until(() => false, 60);
+  assert.equal(a.calls.flyTo.length, 0, 'úvod neletí, keď kamerou hýbe niekto iný');
+  assert.equal(a.calls.cancel, 0, 'cudzí let sa nezruší (predtým cancelFlight → výrez frontu stál pred cieľom)');
+  // Dotyk počas VLASTNÉHO preletu ho zastaví.
+  const b = fakeViewer();
+  b.viewer.camera.flyTo = (opts) => { b.calls.flyTo.push(opts); }; // letí, nekončí
+  const w = fakeWin();
+  showStartView(b.viewer, { whenReady: Promise.resolve(), dwellMs: 1, win: w, locate: async () => ({ precision: 'city', lat: 48.15, lon: 17.11 }) });
+  await until(() => b.calls.flyTo.length > 0);
+  assert.equal(b.calls.flyTo.length, 1);
+  w.fire('pointerdown');
+  assert.equal(b.calls.cancel, 1, 'vlastný prelet sa dotykom zruší');
+  // Dotyk pred preletom nemá čo rušiť.
+  const c = fakeViewer();
+  const wc = fakeWin();
+  showStartView(c.viewer, { whenReady: new Promise(() => {}), dwellMs: 1, win: wc, locate: async () => null });
+  wc.fire('pointerdown');
+  assert.equal(c.calls.cancel, 0);
+});

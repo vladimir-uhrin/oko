@@ -250,10 +250,14 @@ export function showStartView(viewer, { whenReady = Promise.resolve(), locate = 
   viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(view.longitude, view.latitude, view.heightM), orientation: orient(view) });
   const placed = Cesium.Cartesian3.clone(viewer.camera.positionWC);
   let stopped = false;
+  // Rušiť len VLASTNÝ prelet (2026-12-11): odkaz `?front=pokrovsk` medzitým letí na smer
+  // frontu, úvod po čakaní zistí „kamera sa pohla" a cancelFlight() zastavil ten cudzí
+  // let tesne pred cieľom (telefón: 105 km namiesto 97 km, výrez mimo línie).
+  let introFlying = false;
   const stop = () => {
     if (stopped) return;
     stopped = true;
-    try { viewer.camera.cancelFlight(); } catch { /* bez preletu */ }
+    if (introFlying) { introFlying = false; try { viewer.camera.cancelFlight(); } catch { /* bez preletu */ } }
     for (const type of INTERACTION_EVENTS) win?.removeEventListener?.(type, stop, true);
   };
   for (const type of INTERACTION_EVENTS) win?.addEventListener?.(type, stop, { capture: true, passive: true });
@@ -266,13 +270,14 @@ export function showStartView(viewer, { whenReady = Promise.resolve(), locate = 
       if (stopped || Cesium.Cartesian3.distance(placed, viewer.camera.positionWC) > 1000) { stop(); return; }
       const area = areaViewFor(geo);
       if (!area) { stop(); return; }
+      introFlying = true;
       viewer.camera.flyTo({
         destination: Cesium.Cartesian3.fromDegrees(area.longitude, area.latitude, area.heightM),
         orientation: orient(area),
         duration: START_FLY_DURATION_S,
         easingFunction: Cesium.EasingFunction.QUADRATIC_IN_OUT,
-        complete: () => { if (!stopped) { stop(); try { onArrive?.(geo); } catch { /* hláška je doplnok */ } } },
-        cancel: () => stop(),
+        complete: () => { introFlying = false; if (!stopped) { stop(); try { onArrive?.(geo); } catch { /* hláška je doplnok */ } } },
+        cancel: () => { introFlying = false; stop(); },
       });
     });
   return view;

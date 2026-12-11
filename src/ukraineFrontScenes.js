@@ -214,6 +214,81 @@ export function frontSceneFraming(rectDegrees, { overview = false, karta = false
 }
 
 /**
+ * Výrez smeru na dnešnej línii (2026-12-11, vlastník vybral „výrezy smerov zarovnané
+ * na dnešnú líniu frontu"): rámce sú zo septembra a línia sa odvtedy posunula —
+ * Pokrovsk mal stred 11 km na ruskej strane a 56 % výrezu okupované, Kosťantynivka
+ * 68 %, Huľajpole 61 %. Rámec sa posunie tak, aby jeho stred ležal na najbližšom
+ * bode dnešnej línie kontaktu ku kotve smeru (`scene.center`); rozpätie ostáva.
+ * Posun je obmedzený na `maxShift` rozpätia, aby kotva smeru ostala vo výreze.
+ * Bez línie (snímka DeepState ešte nedošla), pre prehľad celého frontu a pri chybe
+ * vráti statický rámec — scéna sa otvorí ako doteraz.
+ * @param {FrontScene} scene
+ * @param {(lon: number, lat: number) => ({lon: number, lat: number, km?: number}|null)} contactPoint
+ *   najbližší bod línie (poradie LON, LAT ako ukraineDeepState.nearestContactPoint)
+ * @param {{maxShift?: number}} [o]
+ * @returns {{rectDegrees: ReadonlyArray<number>, center: {lat: number, lon: number}, aligned: boolean, shiftKm: number}}
+ */
+export const FRONT_ALIGN_MAX_SHIFT = 0.35;
+export function alignFrontSceneRect(scene, contactPoint, { maxShift = FRONT_ALIGN_MAX_SHIFT } = {}) {
+  const rect = scene?.rectDegrees;
+  const fallback = { rectDegrees: rect || null, center: scene?.center || null, aligned: false, shiftKm: 0 };
+  if (!scene || scene.overview || !Array.isArray(rect) || rect.length !== 4 || typeof contactPoint !== 'function') return fallback;
+  const anchor = scene.center || {};
+  if (!Number.isFinite(anchor.lon) || !Number.isFinite(anchor.lat)) return fallback;
+  let p = null;
+  try { p = contactPoint(anchor.lon, anchor.lat); } catch { p = null; }
+  if (!p || !Number.isFinite(p.lon) || !Number.isFinite(p.lat)) return fallback;
+  const [w, s, e, n] = rect;
+  const cx = (w + e) / 2; const cy = (s + n) / 2;
+  const limLon = (e - w) * maxShift; const limLat = (n - s) * maxShift;
+  const dLon = Math.max(-limLon, Math.min(limLon, p.lon - cx));
+  const dLat = Math.max(-limLat, Math.min(limLat, p.lat - cy));
+  const kx = 111.32 * Math.cos((cy * Math.PI) / 180);
+  const shiftKm = Math.hypot(dLon * kx, dLat * 111.32);
+  return {
+    rectDegrees: Object.freeze([w + dLon, s + dLat, e + dLon, n + dLat]),
+    center: { lat: cy + dLat, lon: cx + dLon },
+    aligned: true,
+    shiftKm,
+  };
+}
+
+/**
+ * Stojí kamera ešte tam, kam ju výrez smeru poslal? Keď snímka DeepState dôjde až
+ * po prelete, výrez sa dorovná na líniu len vtedy, ak s mapou medzitým nikto
+ * nehýbal (inak by kamera ušla spod ruky).
+ * @param {{lon: number, lat: number, heightM: number}} framing
+ * @param {{lon: number, lat: number, heightM: number}} camera
+ * @param {{tolKm?: number, tolHeight?: number}} [o]
+ */
+export function frontFramingUnmoved(framing, camera, { tolKm = 3, tolHeight = 0.08 } = {}) {
+  if (!framing || !camera) return false;
+  const vals = [framing.lon, framing.lat, framing.heightM, camera.lon, camera.lat, camera.heightM];
+  if (!vals.every(Number.isFinite)) return false;
+  const kx = 111.32 * Math.cos((framing.lat * Math.PI) / 180);
+  const km = Math.hypot((camera.lon - framing.lon) * kx, (camera.lat - framing.lat) * 111.32);
+  return km <= tolKm && Math.abs(camera.heightM - framing.heightM) <= framing.heightM * tolHeight;
+}
+
+/**
+ * Čo s výrezom, keď sa zmení DeepState (snímka mohla dôjsť až po prelete)?
+ * 'none' už zarovnaný / žiadny let; 'wait' línia ešte nie je; 'skip' kameru medzitým
+ * prevzal niekto iný (let zrušený, kamera mimo cieľa); 'fly' dorovnať na líniu.
+ * Stav letu podľa `complete`/`cancel` z Cesia, nie podľa hodín: na karte prehliadača
+ * na pozadí let stojí, kým sa karta neukáže (overené 2026-12-11).
+ * @param {{framing: object, aligned: boolean, flying: boolean, cancelled: boolean}|null} flight
+ * @param {{hasLine: boolean, camera: {lon: number, lat: number, heightM: number}|null}} o
+ * @returns {'none'|'wait'|'skip'|'fly'}
+ */
+export function frontRealignStep(flight, { hasLine = false, camera = null } = {}) {
+  if (!flight || flight.aligned) return 'none';
+  if (!hasLine) return 'wait';
+  if (flight.cancelled) return 'skip';
+  if (flight.flying) return 'fly';
+  return frontFramingUnmoved(flight.framing, camera) ? 'fly' : 'skip';
+}
+
+/**
  * Použi preset: zapni podklad (kľúčové), potom zarámuj (posledné, najlepšia
  * snaha — zlyhaný let scénu nezhodí). Všetky vedľajšie účinky sú vložené.
  * @param {string} id

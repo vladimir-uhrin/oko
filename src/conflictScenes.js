@@ -20,7 +20,7 @@ import { createIncidentCards } from './gulfIncidentCards.js';
 import { createSceneRevealGate } from './sceneRevealGate.js';
 import { createMapScaleBar } from './mapScaleBar.js';
 import { createConflictBulletin } from './conflictBulletin.js';
-import { applyFrontScene, frontSceneById, frontSceneFraming, frontSceneLabel, listFrontScenes } from './ukraineFrontScenes.js';
+import { alignFrontSceneRect, applyFrontScene, frontRealignStep, frontSceneById, frontSceneFraming, frontSceneLabel, listFrontScenes } from './ukraineFrontScenes.js';
 import { MIDEAST_BULLETIN_REGIONS, applyMideastTheatre, listMideastTheatres, theatreById, theatreFraming, theatreLabel } from './data/mideastTheatres.js';
 import { createMideastPanel } from './mideastPanel.js';
 import { createMideastControl } from './mideastControlLayer.js';
@@ -363,16 +363,40 @@ export function initConflictScenes(deps) {
     flyToRegion: (scene) => {
       if (!viewer?.camera?.flyTo || !scene?.rectDegrees || !activeFrontScene) return null;
       viewer.trackedEntity = undefined;
-      // Smer sa otvára v KARTE (runFrontScene) → výrez zhora a bližšie ako mapa Rybar.
-      const framing = frontSceneFraming(scene.rectDegrees, { overview: Boolean(scene.overview), karta: !scene.overview });
-      viewer.camera.flyTo({
-        destination: Cesium.Cartesian3.fromDegrees(framing.lon, framing.lat, framing.heightM),
-        orientation: { heading: Cesium.Math.toRadians(framing.headingDeg), pitch: Cesium.Math.toRadians(framing.pitchDeg), roll: 0 },
-        duration: 3.0,
-      });
+      flyFrontFraming(scene, 3.0);
       return null;
     },
   };
+  // Výrez smeru na dnešnej línii (2026-12-11): rámec sa posunie na najbližší bod línie
+  // kontaktu DeepState (alignFrontSceneRect). Keď snímka ešte nedošla (prvé otvorenie
+  // `?front=<smer>`), dorovná sa po jej príchode — len ak s mapou medzitým nikto nehýbal.
+  let frontFlight = null; // { sceneId, framing, aligned, flying, cancelled, until }
+  const frontContactPoint = (lon, lat) => window.__godsEyeView.ukraineDeepState?.nearestContactPoint?.(lon, lat) ?? null;
+  function flyFrontFraming(scene, duration) {
+    const fit = alignFrontSceneRect(scene, frontContactPoint);
+    // Smer sa otvára v KARTE (runFrontScene) → výrez zhora a bližšie ako mapa Rybar.
+    const framing = frontSceneFraming(fit.rectDegrees || scene.rectDegrees, { overview: Boolean(scene.overview), karta: !scene.overview });
+    const flight = { sceneId: scene.id, framing, aligned: fit.aligned || Boolean(scene.overview), flying: true, cancelled: false, until: Date.now() + duration * 1000 };
+    frontFlight = flight;
+    viewer.camera.flyTo({
+      destination: Cesium.Cartesian3.fromDegrees(framing.lon, framing.lat, framing.heightM),
+      orientation: { heading: Cesium.Math.toRadians(framing.headingDeg), pitch: Cesium.Math.toRadians(framing.pitchDeg), roll: 0 },
+      duration,
+      complete: () => { flight.flying = false; },
+      cancel: () => { flight.flying = false; flight.cancelled = true; },
+    });
+  }
+  function realignFrontFraming() {
+    const f = frontFlight;
+    const scene = activeFrontScene;
+    if (!f || !scene || scene.id !== f.sceneId || !viewer?.camera?.flyTo) return;
+    let camera = null;
+    try { const c = viewer.camera.positionCartographic; camera = { lon: Cesium.Math.toDegrees(c.longitude), lat: Cesium.Math.toDegrees(c.latitude), heightM: c.height }; } catch { /* */ }
+    const step = frontRealignStep(f, { hasLine: Boolean(frontContactPoint(scene.center.lon, scene.center.lat)), camera });
+    if (step === 'none' || step === 'wait') return;
+    f.aligned = true; // dorovnáva sa najviac raz
+    if (step === 'fly') flyFrontFraming(scene, Math.max(1.5, (f.until - Date.now()) / 1000));
+  }
   // Etapa 3 (2026-09-19): udalosti (VIINA + GeoConfirmed + správy + fotky/videá)
   // ako body a karty na glóbuse + časová os v spodnom páse. Nahrádza hot
   // kartičky ZÁLIV-u pre región `ukraine` (tie ostávajú len pre ZÁLIV).
@@ -408,6 +432,7 @@ export function initConflictScenes(deps) {
   // Značky smerov hlásenia GŠ stoja pri sídle najbližšom k línii podľa DeepState
   // (2026-09-24); nová snímka = prepočet kotiev.
   ukraineDeepState.onChange(() => ukraineReport.reanchor());
+  ukraineDeepState.onChange(() => realignFrontFraming());
   const applyUkraineZoneStyle = (stack) => {
     const mode = stack?.kind === 'hillshade' ? 'karta' : 'default';
     ukraineControl.setStyle(mode);

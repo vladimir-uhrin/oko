@@ -32,7 +32,9 @@ test('výrez smeru v KARTE: zhora a o polovicu bližšie, os pohľadu mieri do s
   assert.deepEqual(ov, frontSceneFraming(frontSceneById('front').rectDegrees, { overview: true }), 'prehľad celého frontu sa nemení');
   // Scény konfliktov žijú od 2026-10-31 v conflictScenes.js (lenivý štart) — main.js ich nenesie.
   const main = readFileSync(new URL('../conflictScenes.js', import.meta.url), 'utf8');
-  assert.match(main, /frontSceneFraming\(scene\.rectDegrees, \{ overview: Boolean\(scene\.overview\), karta: !scene\.overview \}\)/);
+  // 2026-12-11: rámec smeru je najprv zarovnaný na dnešnú líniu (alignFrontSceneRect), bez línie statický.
+  assert.match(main, /const fit = alignFrontSceneRect\(scene, frontContactPoint\);/);
+  assert.match(main, /frontSceneFraming\(fit\.rectDegrees \|\| scene\.rectDegrees, \{ overview: Boolean\(scene\.overview\), karta: !scene\.overview \}\)/);
 });
 
 test('KARTA: bordové okupované územie a tón ukrajinskej strany; legenda aj os to hovoria', () => {

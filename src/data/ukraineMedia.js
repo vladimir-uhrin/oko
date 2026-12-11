@@ -210,6 +210,15 @@ const REGION_NAMES = new Set(['Crimea', 'Donbas', 'Black Sea', 'Sea of Azov']);
  * meno (Кропивницький, Хмельницький), sa nekontrolujú.
  */
 const ADJ_NAMESAKE_STEMS = new Set(['Pokrovsk', 'Toretsk', 'Siversk', 'Sloviansk', 'Kramatorsk', 'Kupiansk', 'Vovchansk', 'Berdiansk', 'Sievierodonetsk', 'Donetsk', 'Luhansk', 'Chornomorsk', 'Lutsk', 'Kursk', 'Bryansk', 'Novorossiysk']);
+/**
+ * Odvodené obce (2026-12-11): „Лиманівка", „Миколаївка", „Харківка", „Херсонівка",
+ * „Ізюмівка" sú iné sídla než mesto, z ktorého meno vzniklo — kmeň + (-ів-/-ов-/-їв-)
+ * + к/ц + samohláska. Poplach „Харківщина: … повз Лиманівку" stál na mape v Lymane
+ * na Donbase. Kmene, ktorých mesto samo pokračuje na „к" (Кременчу|к) alebo ktoré
+ * končia na „ц" (Вінниц|і, aj preklep „Вінницці" v hláseniach), sa nekontrolujú.
+ */
+const DERIVED_VILLAGE_TAIL = `(?!(?:[іїо]в)?[кц][аеиіоуюяє])`;
+const DERIVED_VILLAGE_EXEMPT = new Set(['Kremenchuk', 'Vinnytsia', 'Chernivtsi']);
 const ukStemRe = new Map();
 const stemRe = (stem, name = '') => {
   const key = `${name}|${stem}`;
@@ -222,7 +231,10 @@ const stemRe = (stem, name = '') => {
   if (!re) {
     const adj = REGION_NAMES.has(name) ? '' : NAME_ADJ_BEFORE;
     const adjNamesake = ADJ_NAMESAKE_STEMS.has(name) ? `(?!(?:е|ого|ому|ий|ої|ій|ою)(?![${LOW}])(?!\\s+(?:напрям|район|громад|відтин|фронт)))` : '';
-    re = new RegExp(`${adj}(?<![${CYR}])(?:${stem})(?!щин|ськ)(?![${LOW}]{0,3}щин)(?![${LOW}]{0,6}${OBL_TAIL})${adjNamesake}[${LOW}]{0,5}(?![${CYR}])`, 'u');
+    // Len kmene gazetteeru: poplachové kmene (`alert:<oblasť>`) cielia oblasť, kde
+    // odvodená obec leží tiež.
+    const derived = name && !name.startsWith('alert:') && !DERIVED_VILLAGE_EXEMPT.has(name) ? DERIVED_VILLAGE_TAIL : '';
+    re = new RegExp(`${adj}(?<![${CYR}])(?:${stem})(?!щин|ськ)(?![${LOW}]{0,3}щин)(?![${LOW}]{0,6}${OBL_TAIL})${adjNamesake}${derived}[${LOW}]{0,5}(?![${CYR}])`, 'u');
     ukStemRe.set(key, re);
   }
   return re;
@@ -551,6 +563,19 @@ export function ukCasualties(text) {
 
 // ── Médium → udalosť ──────────────────────────────────────────────────────
 /**
+ * Hlásenie hrozby z kanála Vzdušných síl („Реактивний БпЛА курсом на …", „КАБ на
+ * Харківщину", „перебувайте в укриттях") — let hrozby, nie udalosť na zemi.
+ * 2026-12-11: z 335 príspevkov kanála za deň bolo 323 takých; na mape frontu
+ * robili kartičky „dron letí okolo obce" a zahlušili skutočné udalosti. Na mape
+ * ich nesie vrstva POPLACHY (ohrozené oblasti), v časovej osi ostávajú ako typ
+ * `alert`. Súhrn „ЗБИТО/ПОДАВЛЕНО" hrozbou nie je. Pure.
+ */
+export function isAirForceThreat(item, text = `${item?.title || ''}\n${item?.text || item?.description || ''}`) {
+  if (!String(item?.id || '').startsWith(AIR_FORCE_ID_PREFIX)) return false;
+  return Boolean(mediaToAlert(item)) || classifyUkText(text)?.type === 'alert';
+}
+
+/**
  * Médium (video/fotopríspevok) → udalosť jednotného modelu (`src:'media'`). Bez
  * miesta ostáva v časovej osi bez bodu na mape (`lat:null`). Titulok/text určí
  * typ; bez typu = `other` (vojnové video bez rozpoznanej udalosti).
@@ -561,8 +586,10 @@ export function mediaToEvent(item, { classifyEn = null, locateEn = null } = {}) 
   if (!item || !Number.isFinite(item.publishedAt)) return null;
   const text = `${item.title || ''}\n${item.text || item.description || ''}`;
   const uk = item.lang === 'uk';
-  const cls = uk ? classifyUkText(text) : (classifyEn ? classifyEn(text) : null);
-  const loc = uk ? locateUkText(text) : (locateEn ? locateEn(text) : null);
+  // Hrozba Vzdušných síl: typ `alert`, bez bodu na mape (ostáva v časovej osi).
+  const threat = isAirForceThreat(item, text);
+  const cls = threat ? { type: 'alert', severity: 'minor' } : (uk ? classifyUkText(text) : (classifyEn ? classifyEn(text) : null));
+  const loc = threat ? null : (uk ? locateUkText(text) : (locateEn ? locateEn(text) : null));
   const cas = uk ? ukCasualties(text) : { killed: null, injured: null };
   const title = clip(item.title || item.text || '', 160);
   return {
